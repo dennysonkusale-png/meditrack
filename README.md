@@ -1,0 +1,9 @@
+# MediTrack
+
+Private, local-first prescription and medicine management.
+
+- **Web app** — `app.html` (open it in a browser, or use the Pages site)
+- **Preview** — `preview.html` (sample data, no sign-up)
+- **Android** — `meditrack-1.0.7.apk` on the [latest release](https://github.com/dennysonkusale-png/meditrack/releases/latest); on-device ML Kit text recognition
+
+Record-keeping and reminders only. Not a diagnostic or prescribing tool.
