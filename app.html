@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.5.0';
+const BUILD_STAMP = 'build 2026-12-18 · v1.5.1';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -602,9 +602,50 @@ const initials = n => (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).
 
 /* ---------- medicines ---------- */
 const CATEGORIES = {
-  allopathy: { label: 'Allopathy', forms: ['Tablet','Capsule','Syrup','Injection','Ointment','Cream','Drops','Inhaler','Powder','Sachet','Spray','Gel'] },
-  homeopathy: { label: 'Homeopathy', forms: ['Tablet','Dilution','Mother tincture','Globules','Drops','Ointment','Syrup','Cream'] },
-  ayurveda: { label: 'Ayurveda', forms: ['Tablet','Churna','Kashayam','Syrup','Oil','Capsule','Herbal formulation','Lehyam','Bhasma','Kwath'] }
+  allopathy: { label: 'Allopathy', forms: [
+    'Tablet', 'Effervescent tablet', 'Capsule', 'Softgel capsule', 'Syrup', 'Suspension', 'Emulsion', 'Solution',
+    'Injection', 'Infusion', 'Ointment', 'Cream', 'Gel', 'Lotion', 'Paste', 'Foam', 'Liniment', 'Balm',
+    'Drops', 'Eye drops', 'Ear drops', 'Nasal drops', 'Inhaler', 'Rotacap', 'Nebuliser solution', 'Spray',
+    'Powder', 'Granules', 'Sachet', 'Lozenge', 'Mouthwash', 'Gargle', 'Patch', 'Suppository', 'Pessary',
+    'Enema', 'Vaccine', 'Implant'
+  ] },
+  homeopathy: { label: 'Homeopathy', forms: [
+    'Tablet', 'Dilution', 'Mother tincture', 'Globules', 'Drops', 'Ointment', 'Cream', 'Gel', 'Lotion',
+    'Syrup', 'Suppository', 'Eye drops', 'Nasal drops', 'Herbal formulation'
+  ] },
+  ayurveda: { label: 'Ayurveda', forms: [
+    'Tablet', 'Vati', 'Gutika', 'Capsule', 'Churna', 'Kashayam', 'Kwath', 'Arishta', 'Asava', 'Syrup',
+    'Lehyam', 'Ghrita', 'Taila (oil)', 'Bhasma', 'Lepam (paste)', 'Anjana', 'Herbal formulation', 'Powder'
+  ] }
+};
+
+/* Route of administration — how it is actually given. */
+const ROUTES = [
+  'Oral', 'Sublingual', 'Buccal', 'Oromucosal',
+  'Topical', 'Transdermal', 'Cutaneous spray',
+  'Inhalation', 'Nebulisation',
+  'Nasal', 'Ocular (eye)', 'Otic (ear)',
+  'Injection — intramuscular', 'Injection — intravenous', 'Injection — subcutaneous', 'Injection — intradermal', 'Infusion',
+  'Rectal', 'Vaginal',
+  'Gingival (gum)', 'Dental', 'Iontophoresis'
+];
+
+/* A sensible route for each formulation; the user can still choose anything. */
+const ROUTE_BY_FORM = {
+  'Tablet': 'Oral', 'Effervescent tablet': 'Oral', 'Capsule': 'Oral', 'Softgel capsule': 'Oral',
+  'Syrup': 'Oral', 'Suspension': 'Oral', 'Emulsion': 'Oral', 'Solution': 'Oral', 'Powder': 'Oral',
+  'Granules': 'Oral', 'Sachet': 'Oral', 'Lozenge': 'Oromucosal', 'Mouthwash': 'Oromucosal', 'Gargle': 'Oromucosal',
+  'Injection': 'Injection — intramuscular', 'Infusion': 'Infusion',
+  'Ointment': 'Topical', 'Cream': 'Topical', 'Gel': 'Topical', 'Lotion': 'Topical', 'Paste': 'Topical',
+  'Foam': 'Topical', 'Liniment': 'Topical', 'Balm': 'Topical', 'Lepam (paste)': 'Topical',
+  'Drops': 'Oral', 'Eye drops': 'Ocular (eye)', 'Ear drops': 'Otic (ear)', 'Nasal drops': 'Nasal',
+  'Inhaler': 'Inhalation', 'Rotacap': 'Inhalation', 'Nebuliser solution': 'Nebulisation', 'Spray': 'Nasal',
+  'Patch': 'Transdermal', 'Suppository': 'Rectal', 'Pessary': 'Vaginal', 'Enema': 'Rectal',
+  'Vaccine': 'Injection — intramuscular', 'Implant': 'Injection — subcutaneous',
+  'Dilution': 'Oral', 'Mother tincture': 'Oral', 'Globules': 'Oral', 'Herbal formulation': 'Oral',
+  'Vati': 'Oral', 'Gutika': 'Oral', 'Churna': 'Oral', 'Kashayam': 'Oral', 'Kwath': 'Oral',
+  'Arishta': 'Oral', 'Asava': 'Oral', 'Lehyam': 'Oral', 'Ghrita': 'Oral', 'Bhasma': 'Oral', 'Anjana': 'Ocular (eye)',
+  'Taila (oil)': 'Topical'
 };
 const STATUS_LABEL = { active: 'Active', paused: 'Paused', completed: 'Completed', discontinued: 'Discontinued' };
 const medsFor = pid => S.medicines.filter(m => m.profileId === (pid || S.activeProfileId));
@@ -2803,8 +2844,10 @@ function openMedForm(id) {
             </div></div>
           <div class="field"><label for="mf_food">Food instruction</label><select class="select" id="mf_food">
             ${[['any','Any time'],['before','Before food'],['after','After food'],['with','With food'],['empty','Empty stomach']].map(([k, l]) => `<option value="${k}" ${m?.dose?.food === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div class="field"><label for="mf_route">Route</label><select class="select" id="mf_route">
-            ${['Oral','Topical','Inhalation','Injection','Nasal','Ocular','Sublingual'].map(r => `<option ${m?.dose?.route === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+          <div class="field"><label for="mf_route">Route of administration</label><select class="select" id="mf_route">
+            ${ROUTES.map(r => `<option ${(m?.dose?.route || 'Oral') === r ? 'selected' : ''}>${r}</option>`).join('')}
+            ${(m?.dose?.route && !ROUTES.includes(m.dose.route)) ? `<option selected>${esc(m.dose.route)}</option>` : ''}</select>
+            <div class="hint" id="routeHint">Suggested from the formulation; change it if needed.</div></div>
           <div class="field full"><label for="mf_notes">Special instructions</label><input class="input" id="mf_notes" value="${esc(m?.dose?.instructions || '')}" placeholder="e.g. Do not crush; take with plenty of water"></div>
           <label class="row full" style="gap:8px;font-size:.86rem"><input type="checkbox" id="mf_prn" ${m?.dose?.prn ? 'checked' : ''}> As needed only (PRN) — no fixed schedule pressure</label>
         </div>
@@ -2835,12 +2878,22 @@ function openMedForm(id) {
     </form>`,
     footer: `<button class="btn ghost" data-act="modal:close">Cancel</button><button class="btn primary" id="medSave">${m ? 'Save changes' : 'Add medicine'}</button>`,
     onMount(w) {
-      const catSel = w.querySelector('#mf_cat'), formSel = w.querySelector('#mf_form');
+      const catSel = w.querySelector('#mf_cat'), formSel = w.querySelector('#mf_form'), routeSel = w.querySelector('#mf_route');
+      const suggestRoute = () => {
+        if (m) return;                                   // editing: never change what is recorded
+        const suggested = ROUTE_BY_FORM[formSel.value];
+        if (suggested && ROUTES.includes(suggested)) routeSel.value = suggested;
+        const hint = w.querySelector('#routeHint');
+        if (hint) hint.textContent = suggested ? `Suggested for ${formSel.value}: ${suggested}` : 'Choose how it is given.';
+      };
       const fillForms = () => {
         const forms = CATEGORIES[catSel.value].forms;
         formSel.innerHTML = forms.map(f => `<option ${m?.formulation === f ? 'selected' : ''}>${f}</option>`).join('');
+        suggestRoute();
       };
-      catSel.addEventListener('change', fillForms); fillForms();
+      catSel.addEventListener('change', fillForms);
+      formSel.addEventListener('change', suggestRoute);
+      fillForms();
       const repSel = w.querySelector('#mf_rep'), extra = w.querySelector('#repExtra');
       const fillExtra = () => {
         if (repSel.value === 'weekly') {
@@ -3213,7 +3266,7 @@ function reviewMedRow(m, i) {
     <div class="form-grid" style="margin-top:6px;gap:0 8px">
       <div class="field" style="margin-bottom:6px"><label class="label" style="font-size:.7rem">Strength</label><input class="input" data-mf="strength" data-i="${i}" value="${esc(m.strength || '')}" placeholder="500 mg"></div>
       <div class="field" style="margin-bottom:6px"><label class="label" style="font-size:.7rem">Form</label>
-        <select class="select" data-mf="form" data-i="${i}">${['Tablet','Capsule','Syrup','Injection','Ointment','Drops','Inhaler','Churna','Kashayam','Dilution','Globules'].map(f => `<option ${m.form === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
+        <select class="select" data-mf="form" data-i="${i}">${[...new Set([...(CATEGORIES[m.category || 'allopathy'].forms), 'Tablet','Capsule','Syrup','Injection','Ointment','Cream','Gel','Drops','Inhaler','Churna','Kashayam','Dilution','Globules'])].map(f => `<option ${m.form === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
       <div class="field" style="margin-bottom:6px"><label class="label" style="font-size:.7rem">Times (comma separated)</label><input class="input" data-mf="times" data-i="${i}" value="${esc((m.times || []).join(', '))}" placeholder="08:00, 20:00"></div>
       <div class="field" style="margin-bottom:6px"><label class="label" style="font-size:.7rem">Food</label>
         <select class="select" data-mf="food" data-i="${i}">${[['any','Any time'],['before','Before food'],['after','After food'],['with','With food'],['empty','Empty stomach']].map(([k, l]) => `<option value="${k}" ${m.food === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
