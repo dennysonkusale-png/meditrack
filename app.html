@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.6.0';
+const BUILD_STAMP = 'build 2026-12-18 · v1.6.1';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -1083,19 +1083,27 @@ async function copyText(text) {
 
 /* Android keyboards often leave a trailing space. A password typed at sign-up with one
    must still open with the same characters typed without it. */
-async function verifyPassword(input, account) {
-  if (!account || !account.salt || !account.hash) return false;
+/* Returns how the typed password matched: 'exact', 'trimmed', 'case', or null.
+   'case' is the Android keyboard capitalising the first letter — we let it through
+   once, say so plainly, and suggest changing the password. */
+async function passMatches(input, account) {
+  if (!account || !account.salt || !account.hash) return null;
   const raw = String(input == null ? '' : input);
-  const candidates = [raw];
   const trimmed = raw.trim();
-  if (trimmed !== raw) candidates.push(trimmed);
-  for (const candidate of candidates) {
+  const tries = [[raw, 'exact']];
+  if (trimmed !== raw) tries.push([trimmed, 'trimmed']);
+  const lower = trimmed.toLowerCase();
+  if (lower !== trimmed) tries.push([lower, 'case']);
+  const capitalised = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  if (capitalised !== trimmed) tries.push([capitalised, 'case']);
+  for (const [candidate, kind] of tries) {
     try {
-      if (await hashPassword(candidate, account.salt) === account.hash) return true;
+      if (await hashPassword(candidate, account.salt) === account.hash) return kind;
     } catch (e) { /* keep trying */ }
   }
-  return false;
+  return null;
 }
+async function verifyPassword(input, account) { return !!(await passMatches(input, account)); }
 
 /* Escape hatch: there is no password reset on a local-only vault. */
 function resetDevice() {
@@ -1155,8 +1163,13 @@ function renderAuth(mode) {
         <form id="authForm" novalidate>
           ${isSignup ? `<div class="field"><label for="aName">Full name</label><input class="input" id="aName" autocomplete="name" placeholder="e.g. Denny Sonkusale" value="${esc(pendingProviderName)}" required></div>
           <div class="field"><label for="aEmail">Email</label><input class="input" id="aEmail" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(pendingProviderEmail)}" required></div>` : ''}
-          <div class="field"><label for="aPass">Password</label><input class="input" id="aPass" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" required></div>
-          ${isSignup ? `<div class="field"><label for="aPass2">Confirm password</label><input class="input" id="aPass2" type="password" autocomplete="new-password" required></div>` : ''}
+          <div class="field"><label for="aPass">Password</label>
+            <div class="row" style="gap:6px">
+              <input class="input" id="aPass" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}"
+                autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="At least 8 characters" required style="flex:1">
+              <button class="btn ghost" type="button" data-act="auth:peek" data-target="aPass" aria-label="Show password" style="padding:0 12px">Show</button>
+            </div></div>
+          ${isSignup ? `<div class="field"><label for="aPass2">Confirm password</label><input class="input" id="aPass2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>` : ''}
           <div class="err" id="authErr" role="alert"></div>
           ${isSignup ? '' : `<label class="row" style="gap:8px;font-size:.86rem;margin:0 0 10px;align-items:center">
             <input type="checkbox" id="aKeep" checked> <span>Keep me signed in on this device for 30 days</span></label>`}
@@ -1174,9 +1187,15 @@ function renderAuth(mode) {
         </div>` : `<p class="hint">In the app you have fingerprint unlock; Google and Zoho sign-in run in the browser version.</p>`}
         ${isSignup ? '' : `<div class="divider"></div><p class="hint">First time here? <a href="#" data-act="auth:signup">Create an account</a></p>`}
         ${isSignup ? `<p class="hint" style="margin-top:10px">Already have an account? <a href="#" data-act="auth:login">Sign in</a></p>`
-          : `<p class="hint" style="margin-top:10px">Forgotten the password?
-             <a href="#" data-act="auth:recover">Use a recovery code</a> · or
-             <a href="#" data-act="auth:reset">reset this device</a></p>`}
+          : `<div class="hint" style="margin-top:10px">
+               Forgotten the password?
+               ${ACCOUNT?.recovery
+                 ? `<a href="#" data-act="auth:recover">Use your recovery code</a> ·`
+                 : `<span>This vault has no recovery code.</span>`}
+               <a href="#" data-act="auth:restore">Restore from a backup file</a> ·
+               <a href="#" data-act="auth:reset">reset this device</a>
+               ${ACCOUNT?.recovery ? '' : '<br><span style="font-size:.78rem">A recovery code is created in Settings → Unlock &amp; sign-in while you are signed in.</span>'}
+             </div>`}
         <p class="hint" style="margin-top:16px;font-size:.72rem;color:var(--muted)">MediTrack ${esc(BUILD_STAMP)} · runs entirely in this browser</p>
       </div>
     </div>
@@ -1203,11 +1222,16 @@ function renderAuth(mode) {
         await startSession();
       } else {
         if (!ACCOUNT) return err.textContent = 'No account on this device yet.';
-        if (!(await verifyPassword(pass, ACCOUNT))) {
-          err.textContent = 'That password does not match. Spaces at the start or end are ignored, so check capital letters and numbers.';
+        const match = await passMatches(pass, ACCOUNT);
+        if (!match) {
+          err.innerHTML = 'That password does not match.<br><span style="font-weight:400">Check the capital letters — phones often capitalise the first letter. Tap the eye to see what you typed. Spaces at either end are ignored.</span>';
           logAudit('auth.fail', 'Failed unlock attempt');
           await DB.set('state', S);
           return;
+        }
+        if (match === 'case') {
+          toast('Signed in', 'Your keyboard had capitalised the first letter. Consider changing the password in Settings.', 'warn');
+          logAudit('auth.login.case', 'Password matched after ignoring the first letter case');
         }
         const keepBox = $('#aKeep');
         await startSession(keepBox ? keepBox.checked : true);
@@ -1370,17 +1394,82 @@ function openRecoveryCreate() {
   });
 }
 
+/* Restore a backup on a device with no account (new phone, reinstall, lost password). */
+function openRestoreFromBackup() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch (e) {
+      return toast('Not a backup file', 'That file could not be read as JSON.', 'danger');
+    }
+    if (!payload || payload.app !== 'MediTrack' || !payload.state) {
+      return toast('Not a MediTrack backup', 'Choose the file saved by “Back up now”.', 'danger');
+    }
+    openRestoreFromPayload(payload);
+  };
+  input.click();
+}
+
+function openRestoreFromPayload(payload) {
+  {
+    const records = (payload.state.medicines || []).length;
+    openModal({
+      title: 'Restore this backup', narrow: true,
+      body: `<p class="hint">Backup from <b>${esc(payload.exportedAt ? fmtDateTime(payload.exportedAt) : 'unknown date')}</b>
+          containing <b>${records}</b> medicine${records === 1 ? '' : 's'}. It replaces whatever is on this device now.</p>
+        <div class="field"><label for="rbPass">Choose a password for this device (8+ characters)</label>
+          <input class="input" id="rbPass" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+        <div class="field"><label for="rbPass2">Confirm password</label>
+          <input class="input" id="rbPass2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+        <div class="err" id="rbErr" role="alert"></div>`,
+      footer: `<button class="btn ghost" data-act="modal:close">Cancel</button><button class="btn primary" id="rbGo">Restore and sign in</button>`,
+      onMount(w) {
+        w.querySelector('#rbGo').onclick = async () => {
+          const err = w.querySelector('#rbErr'); err.textContent = '';
+          const pass = w.querySelector('#rbPass').value.trim();
+          if (pass.length < 8) return err.textContent = 'Use at least 8 characters.';
+          if (pass !== w.querySelector('#rbPass2').value.trim()) return err.textContent = 'The two passwords do not match.';
+          const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+          ACCOUNT = {
+            id: (payload.account && payload.account.id) || uid('u'),
+            name: (payload.account && payload.account.name) || 'Restored account',
+            email: (payload.account && payload.account.email) || 'restored@local',
+            salt, hash: await hashPassword(pass, salt),
+            createdAt: new Date().toISOString(), lastLogin: new Date().toISOString(), logins: []
+          };
+          S = Object.assign(defaultState(), payload.state);
+          S.settings = Object.assign(defaultState().settings, payload.state.settings || {});
+          await DB.set('account', ACCOUNT);
+          await saveNow();
+          logAudit('data.restore', `Backup restored (${records} medicines)`);
+          closeAllModals();
+          await startSession(true);
+          toast('Backup restored', `${records} medicines are back. Create a recovery code in Settings.`, 'ok');
+        };
+      }
+    });
+  }
+}
+
 function openRecoveryUse() {
   openModal({
     title: 'Recover the vault', narrow: true,
-    body: `<p class="hint">Enter the recovery code you saved when you set the vault up, then choose a new password.
+    body: `<p class="hint">A recovery code looks like <b style="font-family:var(--mono)">K7QF-9M2X-4TZB-R8HN</b>.
+        You created it yourself while signed in, in <b>Settings → Unlock &amp; sign-in → Recovery code</b>; the app showed it once
+        and offered to save it as a text file. It is not emailed to you — this vault has no server.
         The account is <b>${esc(ACCOUNT?.email || '')}</b>.</p>
       <div class="field"><label for="rcCode">Recovery code</label><input class="input" id="rcCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="font-family:var(--mono);letter-spacing:.06em"></div>
       <div class="field"><label for="rcNew">New password (8+ characters)</label><input class="input" id="rcNew" type="password" autocomplete="new-password"></div>
       <div class="field"><label for="rcNew2">Confirm new password</label><input class="input" id="rcNew2" type="password" autocomplete="new-password"></div>
       <div class="err" id="rcErr" role="alert"></div>
       ${ACCOUNT?.recovery ? '' : '<p class="hint">No recovery code was ever created for this vault, so this cannot work — use “reset this device”.</p>'}`,
-    footer: `<button class="btn ghost" data-act="auth:reset">Reset this device</button>
+    footer: `<button class="btn ghost" data-act="auth:reset">I don't have a code — reset</button>
              <button class="btn primary" id="rcGo">Set the new password</button>`,
     onMount(w) {
       w.querySelector('#rcGo').onclick = async () => {
@@ -1430,7 +1519,7 @@ function renderLock() {
         <button class="btn ghost block" id="usePass" style="margin-top:8px">Use password instead</button>
       ` : `
         <form id="lockForm">
-          <div class="field"><label for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password" required></div>
+          <div class="field"><label for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
           <div class="err" id="lockErr" role="alert">${LOCK_FAILS >= 5 && pinSet ? 'Too many wrong PINs — use your password.' : ''}</div>
           <button class="btn primary block" type="submit">Unlock</button>
         </form>
@@ -4540,6 +4629,14 @@ const ACTIONS = {
   'auth:lock': () => lockApp(),
   'auth:reset': () => { closeAllModals(); resetDevice(); },
   'auth:recover': () => { closeAllModals(); openRecoveryUse(); },
+  'auth:restore': () => openRestoreFromBackup(),
+  'auth:peek': el => {
+    const field = document.getElementById(el.dataset.target);
+    if (!field) return;
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    el.textContent = show ? 'Hide' : 'Show';
+  },
   'recovery:create': () => openRecoveryCreate(),
   'recovery:remove': () => confirmDialog('Remove the recovery code?', 'Without it, a forgotten password can only be solved by erasing this device.', 'Remove', async () => {
     ACCOUNT.recovery = null;
