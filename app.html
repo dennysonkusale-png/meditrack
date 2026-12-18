@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.3.2';
+const BUILD_STAMP = 'build 2026-12-18 · v1.4.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -998,6 +998,38 @@ async function applyProviderIdentity(profile, providerName) {
   toast(`Signed in with ${providerName}`, ACCOUNT.email, 'ok');
 }
 
+/* ---- recovery code: a local vault has no email reset, so this is the backup key ---- */
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no 0/O/1/I
+const normalizeCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+function makeRecoveryCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let out = '';
+  for (const b of bytes) out += RECOVERY_ALPHABET[b % 32];
+  return (out.match(/.{1,4}/g) || []).join('-');
+}
+async function saveRecoveryCode(code) {
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+  ACCOUNT.recovery = { salt, hash: b64(await deriveBits(normalizeCode(code), unb64(salt))), createdAt: new Date().toISOString() };
+  await DB.set('account', ACCOUNT);
+}
+async function checkRecoveryCode(code) {
+  if (!ACCOUNT || !ACCOUNT.recovery) return false;
+  const hash = b64(await deriveBits(normalizeCode(code), unb64(ACCOUNT.recovery.salt)));
+  return hash === ACCOUNT.recovery.hash;
+}
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch (e) { /* fall through */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    return true;
+  } catch (e) { return false; }
+}
+
 /* Android keyboards often leave a trailing space. A password typed at sign-up with one
    must still open with the same characters typed without it. */
 async function verifyPassword(input, account) {
@@ -1091,8 +1123,9 @@ function renderAuth(mode) {
         </div>` : `<p class="hint">In the app you have fingerprint unlock; Google and Zoho sign-in run in the browser version.</p>`}
         ${isSignup ? '' : `<div class="divider"></div><p class="hint">First time here? <a href="#" data-act="auth:signup">Create an account</a></p>`}
         ${isSignup ? `<p class="hint" style="margin-top:10px">Already have an account? <a href="#" data-act="auth:login">Sign in</a></p>`
-          : `<p class="hint" style="margin-top:10px">Forgotten the password? There is no reset on a local vault —
-             <a href="#" data-act="auth:reset">reset this device</a> starts over (this erases the records in this browser).</p>`}
+          : `<p class="hint" style="margin-top:10px">Forgotten the password?
+             <a href="#" data-act="auth:recover">Use a recovery code</a> · or
+             <a href="#" data-act="auth:reset">reset this device</a></p>`}
         <p class="hint" style="margin-top:16px;font-size:.72rem;color:var(--muted)">MediTrack ${esc(BUILD_STAMP)} · runs entirely in this browser</p>
       </div>
     </div>
@@ -1205,6 +1238,116 @@ function openPinSetup() {
         await savePin(a);
         closeModal(); render();
         toast('PIN saved', 'You can unlock with it on the lock screen.', 'ok');
+      };
+    }
+  });
+}
+
+function openChangePassword() {
+  openModal({
+    title: 'Change password', narrow: true,
+    body: `<div class="field"><label for="cpOld">Current password</label><input class="input" id="cpOld" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="cpNew">New password (8+ characters)</label><input class="input" id="cpNew" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="cpNew2">Confirm new password</label><input class="input" id="cpNew2" type="password" autocomplete="new-password"></div>
+      <div class="err" id="cpErr" role="alert"></div>
+      <p class="hint">Changing the password does not touch your records. Spaces at either end are ignored.</p>`,
+    footer: `<button class="btn ghost" data-act="modal:close">Cancel</button><button class="btn primary" id="cpSave">Change password</button>`,
+    onMount(w) {
+      w.querySelector('#cpSave').onclick = async () => {
+        const err = w.querySelector('#cpErr'); err.textContent = '';
+        if (!(await verifyPassword(w.querySelector('#cpOld').value, ACCOUNT))) return err.textContent = 'The current password does not match.';
+        const next = w.querySelector('#cpNew').value.trim();
+        if (next.length < 8) return err.textContent = 'Use at least 8 characters.';
+        if (next !== w.querySelector('#cpNew2').value.trim()) return err.textContent = 'The two passwords do not match.';
+        const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        ACCOUNT.salt = salt;
+        ACCOUNT.hash = await hashPassword(next, salt);
+        await DB.set('account', ACCOUNT);
+        logAudit('auth.password.change', 'Password changed');
+        closeModal(); render();
+        toast('Password changed', 'Use the new password next time.', 'ok');
+      };
+    }
+  });
+}
+
+function openAccountEdit() {
+  openModal({
+    title: 'Account details', narrow: true,
+    body: `<div class="field"><label for="aeName">Name</label><input class="input" id="aeName" value="${esc(ACCOUNT?.name || '')}"></div>
+      <div class="field"><label for="aeEmail">Email</label><input class="input" id="aeEmail" type="email" value="${esc(ACCOUNT?.email || '')}"></div>
+      <div class="hint">The user ID stays the same: <span style="font-family:var(--mono)">${esc(ACCOUNT?.id || '')}</span></div>`,
+    footer: `<button class="btn ghost" data-act="modal:close">Cancel</button><button class="btn primary" id="aeSave">Save</button>`,
+    onMount(w) {
+      w.querySelector('#aeSave').onclick = async () => {
+        const email = w.querySelector('#aeEmail').value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Check the email', 'Enter a valid address.', 'danger');
+        ACCOUNT.name = w.querySelector('#aeName').value.trim() || ACCOUNT.name;
+        ACCOUNT.email = email.toLowerCase();
+        await DB.set('account', ACCOUNT);
+        logAudit('account.update', 'Account details updated');
+        closeModal(); render();
+        toast('Saved', 'Account details updated.', 'ok');
+      };
+    }
+  });
+}
+
+function openRecoveryCreate() {
+  const code = makeRecoveryCode();
+  openModal({
+    title: 'Your recovery code', narrow: true,
+    body: `<p class="hint">Write this down or save it somewhere safe. It is shown only once and it is the only way back into
+        this vault if you forget the password. Anyone who has it can open your records on this device.</p>
+      <div style="margin:12px 0;padding:14px;border:1px solid var(--accent-line);border-radius:12px;background:var(--accent-soft);text-align:center">
+        <div style="font-family:var(--mono);font-size:1.25rem;font-weight:700;letter-spacing:.08em;overflow-wrap:anywhere">${esc(code)}</div>
+      </div>
+      <div class="row" style="gap:6px">
+        <button class="btn ghost sm" data-act="recovery:copy" data-code="${esc(code)}">Copy</button>
+        <button class="btn ghost sm" data-act="recovery:download" data-code="${esc(code)}">Save as a text file</button>
+      </div>
+      <p class="hint" style="margin-top:10px">Stored as a hash — this app cannot show it to you again.</p>`,
+    footer: `<button class="btn ghost" data-act="modal:close">Cancel</button><button class="btn primary" id="recOk">I have saved it</button>`,
+    onMount(w) {
+      w.querySelector('#recOk').onclick = async () => {
+        await saveRecoveryCode(code);
+        logAudit('auth.recovery.create', 'Recovery code created');
+        closeModal(); render();
+        toast('Recovery code saved', 'Keep it somewhere outside this device.', 'ok');
+      };
+    }
+  });
+}
+
+function openRecoveryUse() {
+  openModal({
+    title: 'Recover the vault', narrow: true,
+    body: `<p class="hint">Enter the recovery code you saved when you set the vault up, then choose a new password.
+        The account is <b>${esc(ACCOUNT?.email || '')}</b>.</p>
+      <div class="field"><label for="rcCode">Recovery code</label><input class="input" id="rcCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="font-family:var(--mono);letter-spacing:.06em"></div>
+      <div class="field"><label for="rcNew">New password (8+ characters)</label><input class="input" id="rcNew" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="rcNew2">Confirm new password</label><input class="input" id="rcNew2" type="password" autocomplete="new-password"></div>
+      <div class="err" id="rcErr" role="alert"></div>
+      ${ACCOUNT?.recovery ? '' : '<p class="hint">No recovery code was ever created for this vault, so this cannot work — use “reset this device”.</p>'}`,
+    footer: `<button class="btn ghost" data-act="auth:reset">Reset this device</button>
+             <button class="btn primary" id="rcGo">Set the new password</button>`,
+    onMount(w) {
+      w.querySelector('#rcGo').onclick = async () => {
+        const err = w.querySelector('#rcErr'); err.textContent = '';
+        if (!ACCOUNT || !ACCOUNT.recovery) return err.textContent = 'This vault has no recovery code.';
+        if (!(await checkRecoveryCode(w.querySelector('#rcCode').value))) return err.textContent = 'That recovery code does not match.';
+        const next = w.querySelector('#rcNew').value.trim();
+        if (next.length < 8) return err.textContent = 'Use at least 8 characters for the new password.';
+        if (next !== w.querySelector('#rcNew2').value.trim()) return err.textContent = 'The two passwords do not match.';
+        const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        ACCOUNT.salt = salt;
+        ACCOUNT.hash = await hashPassword(next, salt);
+        ACCOUNT.recovery = null;                     // one use only
+        await DB.set('account', ACCOUNT);
+        logAudit('auth.recovery.use', 'Vault recovered with the recovery code');
+        closeAllModals();
+        await startSession(true);
+        toast('Vault recovered', 'Your new password works now. Create a fresh recovery code in Settings.', 'ok');
       };
     }
   });
@@ -3739,6 +3882,22 @@ VIEWS.settings = () => {
       <section class="card">
         <div class="card-head"><h2>Unlock &amp; sign-in</h2></div>
         <div class="card-body" style="display:grid;gap:13px">
+          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2)">
+            <div class="label" style="margin-bottom:4px">Your account</div>
+            <div style="font-size:.9rem"><b>${esc(ACCOUNT?.name || '')}</b> · ${esc(ACCOUNT?.email || '')}</div>
+            <div class="hint" style="font-family:var(--mono);font-size:.74rem;margin-top:3px">User ID ${esc(ACCOUNT?.id || '')}</div>
+            <div class="row" style="gap:6px;margin-top:8px">
+              <button class="btn ghost sm" data-act="account:copyid">Copy user ID</button>
+              <button class="btn ghost sm" data-act="account:edit">Edit name / email</button>
+              <button class="btn ghost sm" data-act="account:password">Change password</button>
+            </div>
+          </div>
+          <div class="flex-between"><div><b style="font-size:.9rem">Recovery code</b>
+            <div class="hint">${ACCOUNT?.recovery ? `Created ${fmtDate(ACCOUNT.recovery.createdAt.slice(0, 10))} — use it if you forget the password` : 'Not created — the only way back in if the password is lost'}</div></div>
+            <div class="row tight">
+              <button class="btn ghost sm" data-act="recovery:create">${ACCOUNT?.recovery ? 'Replace' : 'Create'}</button>
+              ${ACCOUNT?.recovery ? '<button class="btn ghost sm" data-act="recovery:remove">Remove</button>' : ''}
+            </div></div>
           <div class="flex-between"><div><b style="font-size:.9rem">Vault PIN</b>
             <div class="hint">${ACCOUNT?.pin ? `Set — unlock with ${ACCOUNT.pin.len} digits` : 'Not set — a PIN unlocks the app quickly'}</div></div>
             <button class="btn ghost sm" data-act="pin:set">${ACCOUNT?.pin ? 'Change' : 'Set PIN'}</button></div>
@@ -4184,7 +4343,31 @@ const ACTIONS = {
   'auth:login': () => renderAuth('login'),
   'auth:logout': () => PREVIEW ? resetPreview() : signOut(),
   'auth:lock': () => lockApp(),
-  'auth:reset': () => resetDevice(),
+  'auth:reset': () => { closeAllModals(); resetDevice(); },
+  'auth:recover': () => { closeAllModals(); openRecoveryUse(); },
+  'recovery:create': () => openRecoveryCreate(),
+  'recovery:remove': () => confirmDialog('Remove the recovery code?', 'Without it, a forgotten password can only be solved by erasing this device.', 'Remove', async () => {
+    ACCOUNT.recovery = null;
+    await DB.set('account', ACCOUNT);
+    logAudit('auth.recovery.remove', 'Recovery code removed');
+    render(); toast('Removed', '', 'ok');
+  }),
+  'recovery:copy': async el => { (await copyText(el.dataset.code)) ? toast('Copied', 'Paste it somewhere safe.', 'ok') : toast('Copy failed', 'Select the code and copy it by hand.', 'warn'); },
+  'recovery:download': el => {
+    downloadBlob(`MediTrack recovery code
+
+${el.dataset.code}
+
+Account: ${ACCOUNT?.email || ''}
+Created: ${new Date().toISOString()}
+
+Keep this file safe. Anyone with this code can open the vault on this device.
+`, 'meditrack-recovery-code.txt', 'text/plain');
+    toast('Saved', 'meditrack-recovery-code.txt', 'ok');
+  },
+  'account:copyid': async () => { (await copyText(ACCOUNT?.id || '')) ? toast('User ID copied', ACCOUNT?.id || '', 'ok') : toast('Copy failed', '', 'warn'); },
+  'account:edit': () => openAccountEdit(),
+  'account:password': () => openChangePassword(),
   'theme:toggle': () => { S.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; save(); render(); },
   'profile:switch': () => openModal({
     title: 'Switch patient', narrow: true,
