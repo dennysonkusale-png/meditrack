@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.3.1-preview';
+const BUILD_STAMP = 'build 2026-12-18 · v1.3.2-preview';
 const PREVIEW = true;                  // preview build: own storage, no password, demo data
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -998,6 +998,51 @@ async function applyProviderIdentity(profile, providerName) {
   toast(`Signed in with ${providerName}`, ACCOUNT.email, 'ok');
 }
 
+/* Android keyboards often leave a trailing space. A password typed at sign-up with one
+   must still open with the same characters typed without it. */
+async function verifyPassword(input, account) {
+  if (!account || !account.salt || !account.hash) return false;
+  const raw = String(input == null ? '' : input);
+  const candidates = [raw];
+  const trimmed = raw.trim();
+  if (trimmed !== raw) candidates.push(trimmed);
+  for (const candidate of candidates) {
+    try {
+      if (await hashPassword(candidate, account.salt) === account.hash) return true;
+    } catch (e) { /* keep trying */ }
+  }
+  return false;
+}
+
+/* Escape hatch: there is no password reset on a local-only vault. */
+function resetDevice() {
+  openModal({
+    title: 'Reset this device',
+    narrow: true,
+    body: `<p class="hint">This deletes the account and every record stored in this browser, then starts fresh.
+      It cannot be undone. Export a backup from inside the app first if you still have access.</p>
+      <div class="field"><label for="resetWord">Type DELETE to confirm</label>
+        <input class="input" id="resetWord" placeholder="DELETE" autocomplete="off"></div>`,
+    footer: `<button class="btn ghost" data-act="modal:close">Cancel</button>
+             <button class="btn danger" id="resetGo">Erase this device</button>`,
+    onMount(w) {
+      w.querySelector('#resetGo').onclick = async () => {
+        if (w.querySelector('#resetWord').value.trim().toUpperCase() !== 'DELETE') {
+          return toast('Not confirmed', 'Type DELETE in the box.', 'warn');
+        }
+        try { await DB.del('state'); } catch (e) { /* ignore */ }
+        try { await DB.del('account'); } catch (e) { /* ignore */ }
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
+        try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
+        ACCOUNT = null; SESSION = null; LOCKED = false;
+        S = defaultState();
+        closeAllModals();
+        location.reload();
+      };
+    }
+  });
+}
+
 /* ---------- auth screens ---------- */
 function renderAuth(mode) {
   const root = $('#root');
@@ -1022,7 +1067,8 @@ function renderAuth(mode) {
       <div class="auth-card">
         <div class="row" style="margin-bottom:18px">${icon('lock', 16)}<span class="hint">Private to this device · encrypted local vault</span></div>
         <h1>${isSignup ? 'Create your account' : 'Welcome back'}</h1>
-        <p class="lede">${isSignup ? 'One account per browser. Your records never leave this device unless you export them.' : 'Unlock your medicine vault with your password.'}</p>
+        <p class="lede">${isSignup ? 'One account per browser. Your records never leave this device unless you export them.'
+          : `Unlock the vault for <b>${esc(ACCOUNT?.name || '')}</b> · ${esc(ACCOUNT?.email || '')}`}</p>
         <form id="authForm" novalidate>
           ${isSignup ? `<div class="field"><label for="aName">Full name</label><input class="input" id="aName" autocomplete="name" placeholder="e.g. Denny Sonkusale" value="${esc(pendingProviderName)}" required></div>
           <div class="field"><label for="aEmail">Email</label><input class="input" id="aEmail" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(pendingProviderEmail)}" required></div>` : ''}
@@ -1044,7 +1090,9 @@ function renderAuth(mode) {
             ? `<p class="hint" style="margin:0">Google and Zoho sign-in can be switched on in Settings → Unlock &amp; sign-in (needs your own client ID).</p>` : ''}
         </div>` : `<p class="hint">In the app you have fingerprint unlock; Google and Zoho sign-in run in the browser version.</p>`}
         ${isSignup ? '' : `<div class="divider"></div><p class="hint">First time here? <a href="#" data-act="auth:signup">Create an account</a></p>`}
-        ${isSignup ? `<p class="hint" style="margin-top:10px">Already have an account? <a href="#" data-act="auth:login">Sign in</a></p>` : ''}
+        ${isSignup ? `<p class="hint" style="margin-top:10px">Already have an account? <a href="#" data-act="auth:login">Sign in</a></p>`
+          : `<p class="hint" style="margin-top:10px">Forgotten the password? There is no reset on a local vault —
+             <a href="#" data-act="auth:reset">reset this device</a> starts over (this erases the records in this browser).</p>`}
         <p class="hint" style="margin-top:16px;font-size:.72rem;color:var(--muted)">MediTrack ${esc(BUILD_STAMP)} · runs entirely in this browser</p>
       </div>
     </div>
@@ -1062,7 +1110,7 @@ function renderAuth(mode) {
         if (pass !== $('#aPass2').value) return err.textContent = 'The two passwords do not match.';
         if (await DB.get('account')) return err.textContent = 'An account already exists on this device. Please sign in.';
         const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-        const hash = await hashPassword(pass, salt);
+        const hash = await hashPassword(String(pass).trim(), salt);
         ACCOUNT = { id: uid('u'), name, email, salt, hash, createdAt: new Date().toISOString(), lastLogin: null, logins: [] };
         await DB.set('account', ACCOUNT);
         S.profiles.push({ id: uid('p'), name, relation: 'Self', dob: '', sex: '', bloodGroup: '', allergies: [], conditions: [], ownerId: ACCOUNT.id, createdAt: new Date().toISOString() });
@@ -1071,8 +1119,12 @@ function renderAuth(mode) {
         await startSession();
       } else {
         if (!ACCOUNT) return err.textContent = 'No account on this device yet.';
-        const hash = await hashPassword(pass, ACCOUNT.salt);
-        if (hash !== ACCOUNT.hash) { err.textContent = 'That password does not match.'; logAudit('auth.fail', 'Failed unlock attempt'); await DB.set('state', S); return; }
+        if (!(await verifyPassword(pass, ACCOUNT))) {
+          err.textContent = 'That password does not match. Spaces at the start or end are ignored, so check capital letters and numbers.';
+          logAudit('auth.fail', 'Failed unlock attempt');
+          await DB.set('state', S);
+          return;
+        }
         const keepBox = $('#aKeep');
         await startSession(keepBox ? keepBox.checked : true);
       }
@@ -1147,7 +1199,7 @@ function openPinSetup() {
         const err = w.querySelector('#pinErr'); err.textContent = '';
         const pass = w.querySelector('#pinPass').value;
         const a = w.querySelector('#pinNew').value.trim(), b = w.querySelector('#pinNew2').value.trim();
-        if (b64(await deriveBits(pass, unb64(ACCOUNT.salt))) !== ACCOUNT.hash) return err.textContent = 'That password does not match.';
+        if (!(await verifyPassword(pass, ACCOUNT))) return err.textContent = 'That password does not match.';
         if (!/^\d{4,6}$/.test(a)) return err.textContent = 'Use 4 to 6 digits.';
         if (a !== b) return err.textContent = 'The two PINs do not match.';
         await savePin(a);
@@ -1222,8 +1274,7 @@ function renderLock() {
     setTimeout(() => $('#lPass').focus(), 60);
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      const hash = await hashPassword($('#lPass').value, ACCOUNT.salt);
-      if (hash === ACCOUNT.hash) return finish('Vault unlocked');
+      if (await verifyPassword($('#lPass').value, ACCOUNT)) return finish('Vault unlocked');
       $('#lockErr').textContent = 'Incorrect password.';
     });
   }
@@ -4138,6 +4189,7 @@ const ACTIONS = {
   'auth:login': () => renderAuth('login'),
   'auth:logout': () => PREVIEW ? resetPreview() : signOut(),
   'auth:lock': () => lockApp(),
+  'auth:reset': () => resetDevice(),
   'theme:toggle': () => { S.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; save(); render(); },
   'profile:switch': () => openModal({
     title: 'Switch patient', narrow: true,
