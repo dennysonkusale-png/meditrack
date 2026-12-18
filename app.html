@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.7.0';
+const BUILD_STAMP = 'build 2026-12-18 · v1.8.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -509,38 +509,33 @@ async function decryptJSON(payload, password) {
 }
 
 /* ---------- i18n ---------- */
-const I18N_EN = {
-  dashboard: 'Dashboard', medicines: 'My Medicines', schedule: "Today's Schedule", prescriptions: 'Prescriptions',
-  documents: 'Documents', history: 'Medical History', family: 'Family Members', collaboration: 'Collaboration',
-  doctors: 'Doctors', inventory: 'Inventory', reports: 'Reports', settings: 'Settings', records: 'Records',
-  home: 'Home', profile: 'Profile', add: 'Add', save: 'Save', cancel: 'Cancel', edit: 'Edit', delete: 'Delete',
-  taken: 'Taken', skip: 'Skip', snooze: 'Snooze', today: 'Today', search: 'Search', all: 'All', active: 'Active',
-  completed: 'Completed', paused: 'Paused', discontinued: 'Discontinued', name: 'Name', dosage: 'Dosage',
-  time: 'Time', food: 'Food', duration: 'Duration', status: 'Status', confirm: 'Confirm', close: 'Close',
-  signout: 'Sign out', medicine: 'Medicine', doctor: 'Doctor'
-};
+/* ---- interface languages (core chrome). Untranslated strings fall back to English. ---- */
+const I18N_EN = { dashboard: "Dashboard", medicines: "My Medicines", schedule: "Today's Schedule", prescriptions: "Prescriptions", documents: "Documents", history: "Medical History", family: "Family Members", doctors: "Doctors", inventory: "Inventory", reports: "Reports", settings: "Settings", add: "Add", save: "Save", cancel: "Cancel", close: "Close", delete: "Delete", edit: "Edit", search: "Search", today: "Today", taken: "Taken", skipped: "Skipped", missed: "Missed", snooze: "Snooze", skip: "Skip", addMedicine: "Add medicine", todaysMedicines: "Today's medicines", activeTreatments: "Active treatments", needsAttention: "Needs attention", recentHistory: "Recent history", careTeam: "Care team", createAccount: "Create account", signIn: "Sign in", password: "Password", email: "Email", name: "Name", unlock: "Unlock", appearance: "Appearance", language: "Language", notifications: "Notifications", backup: "Backup", export: "Export", patient: "Patient", medicine: "Medicine", dose: "Dose", notes: "Notes", collaboration: "Collaboration" };
 const I18N = {
-  en: I18N_EN,
-  hi: {
-    dashboard: 'डैशबोर्ड', medicines: 'मेरी दवाइयाँ', schedule: 'आज का शेड्यूल', prescriptions: 'पर्चे',
-    history: 'चिकित्सा इतिहास', family: 'परिवार', collaboration: 'सहयोग', doctors: 'डॉक्टर', documents: 'दस्तावेज़',
-    inventory: 'स्टॉक', reports: 'रिपोर्ट', settings: 'सेटिंग्स', records: 'रिकॉर्ड', home: 'होम', profile: 'प्रोफ़ाइल',
-    add: 'जोड़ें', save: 'सहेजें', cancel: 'रद्द करें', edit: 'बदलें', delete: 'हटाएँ', taken: 'ले ली', skip: 'छोड़ें',
-    snooze: 'बाद में', today: 'आज', search: 'खोजें', all: 'सभी', active: 'चालू', completed: 'पूरी', paused: 'रुकी',
-    discontinued: 'बंद', name: 'नाम', dosage: 'खुराक', time: 'समय', food: 'भोजन', duration: 'अवधि', status: 'स्थिति',
-    confirm: 'पुष्टि करें', close: 'बंद करें', signout: 'साइन आउट', medicine: 'दवा', doctor: 'डॉक्टर'
-  },
-  mr: {
-    dashboard: 'डॅशबोर्ड', medicines: 'माझी औषधे', schedule: 'आजचे वेळापत्रक', prescriptions: 'प्रिस्क्रिप्शन',
-    history: 'वैद्यकीय इतिहास', family: 'कुटुंब', collaboration: 'सहकार्य', doctors: 'डॉक्टर', documents: 'दस्तऐवज',
-    inventory: 'साठा', reports: 'अहवाल', settings: 'सेटिंग्ज', records: 'रेकॉर्ड', home: 'होम', profile: 'प्रोफाइल',
-    add: 'जोडा', save: 'जतन करा', cancel: 'रद्द करा', edit: 'बदला', delete: 'हटवा', taken: 'घेतली', skip: 'वगळा',
-    snooze: 'नंतर', today: 'आज', search: 'शोधा', all: 'सर्व', active: 'सुरू', completed: 'पूर्ण', paused: 'थांबलेली',
-    discontinued: 'बंद', name: 'नाव', dosage: 'डोस', time: 'वेळ', food: 'अन्न', duration: 'कालावधी', status: 'स्थिती',
-    confirm: 'पुष्टी करा', close: 'बंद करा', signout: 'साइन आउट', medicine: 'औषध', doctor: 'डॉक्टर'
-  }
+  hi: { dashboard: "डैशबोर्ड", medicines: "मेरी दवाएं", schedule: "आज का शेड्यूल", prescriptions: "पर्चे", documents: "दस्तावेज़", history: "मेडिकल हिस्ट्री", family: "परिवार के सदस्य", doctors: "डॉक्टर", inventory: "इन्वेंट्री", reports: "रिपोर्ट", settings: "सेटिंग्स", add: "जोड़ें", save: "सेव करें", cancel: "कैंसिल", close: "क्लोज़", delete: "डिलीट", edit: "एडिट", search: "सर्च", today: "आज", taken: "ली गई", skipped: "छोड़ी गई", missed: "छूट गई", snooze: "स्नूज़", skip: "स्किप", addMedicine: "दवा जोड़ें", todaysMedicines: "आज की दवाएं", activeTreatments: "सक्रिय उपचार", needsAttention: "ध्यान देने की आवश्यकता", recentHistory: "हाल का इतिहास", careTeam: "केयर टीम", createAccount: "अकाउंट बनाएं", signIn: "साइन इन", password: "पासवर्ड", email: "ईमेल", name: "नाम", unlock: "अनलॉक", appearance: "दिखावट", language: "भाषा", notifications: "नोटिफिकेशन", backup: "बैकअप", export: "एक्सपोर्ट", patient: "मरीज़", medicine: "दवा", dose: "डोज़", notes: "नोट्स" },
+  mr: { dashboard: "डॅशबोर्ड", medicines: "माझी औषधे", schedule: "आजचे वेळापत्रक", prescriptions: "प्रिस्क्रिप्शन", documents: "कागदपत्रे", history: "वैद्यकीय इतिहास", family: "कुटुंब सदस्य", doctors: "डॉक्टर", inventory: "साठा", reports: "अहवाल", settings: "सेटिंग्ज", add: "जोडा", save: "सेव्ह करा", cancel: "रद्द करा", close: "बंद करा", delete: "डिलीट करा", edit: "एडिट करा", search: "शोध", today: "आज", taken: "घेतलेली", skipped: "सोडलेली", missed: "चुकलेली", snooze: "स्नूझ", skip: "स्किप", addMedicine: "औषध जोडा", todaysMedicines: "आजची औषधे", activeTreatments: "सक्रिय उपचार", needsAttention: "लक्ष देण्याची गरज", recentHistory: "अलीकडील इतिहास", careTeam: "केअर टीम", createAccount: "अकाउंट तयार करा", signIn: "साइन इन", password: "पासवर्ड", email: "ईमेल", name: "नाव", unlock: "अनलॉक", appearance: "स्वरूप", language: "भाषा", notifications: "सूचना", backup: "बॅकअप", export: "एक्सपोर्ट", patient: "रुग्ण", medicine: "औषध", dose: "डोस", notes: "नोट्स" },
+  bn: { dashboard: "ড্যাশবোর্ড", medicines: "আমার ওষুধ", schedule: "আজকের শিডিউল", prescriptions: "প্রেসক্রিপশন", documents: "নথি", history: "মেডিকেল হিস্ট্রি", family: "পরিবারের সদস্য", doctors: "ডাক্তার", inventory: "ইনভেন্টরি", reports: "রিপোর্ট", settings: "সেটিংস", add: "যোগ করুন", save: "সেভ করুন", cancel: "বাতিল করুন", close: "বন্ধ করুন", delete: "মুছে ফেলুন", edit: "সম্পাদনা করুন", search: "খুঁজুন", today: "আজ", taken: "নেওয়া হয়েছে", skipped: "বাদ দেওয়া হয়েছে", missed: "মিসড", snooze: "স্নুজ", skip: "স্কিপ", addMedicine: "ওষুধ যোগ করুন", todaysMedicines: "আজকের ওষুধ", activeTreatments: "সক্রিয় চিকিৎসা", needsAttention: "মনোযোগ প্রয়োজন", recentHistory: "সাম্প্রতিক ইতিহাস", careTeam: "কেয়ার টিম", createAccount: "অ্যাকাউন্ট তৈরি করুন", signIn: "সাইন ইন", password: "পাসওয়ার্ড", email: "ইমেইল", name: "নাম", unlock: "আনলক", appearance: "চেহারা", language: "ভাষা", notifications: "নোটিফিকেশন", backup: "ব্যাকআপ", export: "এক্সপোর্ট", patient: "রোগী", medicine: "ওষুধ", dose: "ডোজ", notes: "নোটস" },
+  ta: { dashboard: "டேஷ்போர்டு", medicines: "எனது மருந்துகள்", schedule: "இன்றைய அட்டவணை", prescriptions: "மருந்துச் சீட்டுகள்", documents: "ஆவணங்கள்", history: "மருத்துவ வரலாறு", family: "குடும்ப உறுப்பினர்கள்", doctors: "மருத்துவர்கள்", inventory: "சரக்கு இருப்பு", reports: "அறிக்கைகள்", settings: "அமைப்புகள்", add: "சேர்", save: "சேமி", cancel: "ரத்து செய்", close: "மூடு", delete: "நீக்கு", edit: "திருத்து", search: "தேடு", today: "இன்று", taken: "எடுத்தது", skipped: "தவிர்த்தது", missed: "தவறியது", snooze: "ஒத்திவை", skip: "தவிர்", addMedicine: "மருந்து சேர்", todaysMedicines: "இன்றைய மருந்துகள்", activeTreatments: "செயலில் உள்ள சிகிச்சைகள்", needsAttention: "கவனம் தேவை", recentHistory: "சமீபத்திய வரலாறு", careTeam: "பராமரிப்புக் குழு", createAccount: "கணக்கு உருவாக்கு", signIn: "உள்நுழை", password: "கடவுச்சொல்", email: "மின்னஞ்சல்", name: "பெயர்", unlock: "திற", appearance: "தோற்றம்", language: "மொழி", notifications: "அறிவிப்புகள்", backup: "காப்புப்பிரதி", export: "ஏற்றுமதி", patient: "நோயாளி", medicine: "மருந்து", dose: "அளவு", notes: "குறிப்புகள்" },
+  te: { dashboard: "డాష్‌బోర్డ్", medicines: "నా మందులు", schedule: "ఈ రోజు షెడ్యూల్", prescriptions: "ప్రిస్క్రిప్షన్లు", documents: "డాక్యుమెంట్లు", history: "వైద్య చరిత్ర", family: "కుటుంబ సభ్యులు", doctors: "డాక్టర్లు", inventory: "ఇన్వెంటరీ", reports: "రిపోర్టులు", settings: "సెట్టింగ్‌లు", add: "జోడించు", save: "సేవ్ చేయి", cancel: "క్యాన్సిల్ చేయి", close: "మూసివేయి", delete: "డిలీట్ చేయి", edit: "ఎడిట్ చేయి", search: "వెతుకు", today: "ఈ రోజు", taken: "తీసుకున్నది", skipped: "వదిలేసినవి", missed: "మిస్సయినవి", snooze: "స్నూజ్ చేయి", skip: "స్కిప్ చేయి", addMedicine: "మందు జోడించు", todaysMedicines: "ఈ రోజు మందులు", activeTreatments: "క్రియాశీల చికిత్సలు", needsAttention: "శ్రద్ధ అవసరం", recentHistory: "ఇటీవలి చరిత్ర", careTeam: "కేర్ టీమ్", createAccount: "అకౌంట్ సృష్టించు", signIn: "సైన్ ఇన్", password: "పాస్‌వర్డ్", email: "ఈమెయిల్", name: "పేరు", unlock: "అన్‌లాక్", appearance: "స్వరూపం", language: "భాష", notifications: "నోటిఫికేషన్లు", backup: "బ్యాకప్", export: "ఎక్స్‌పోర్ట్", patient: "రోగి", medicine: "మందు", dose: "డోస్", notes: "గమనికలు" },
+  kn: { dashboard: "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್", medicines: "ನನ್ನ ಔಷಧಿಗಳು", schedule: "ಇಂದಿನ ವೇಳಾಪಟ್ಟಿ", prescriptions: "ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್‌ಗಳು", documents: "ದಾಖಲೆಗಳು", history: "ವೈದ್ಯಕೀಯ ಇತಿಹಾಸ", family: "ಕುಟುಂಬದ ಸದಸ್ಯರು", doctors: "ವೈದ್ಯರು", inventory: "ದಾಸ್ತಾನು", reports: "ವರದಿಗಳು", settings: "ಸೆಟ್ಟಿಂಗ್‌ಗಳು", add: "ಸೇರಿಸು", save: "ಉಳಿಸು", cancel: "ರದ್ದುಗೊಳಿಸು", close: "ಮುಚ್ಚಿ", delete: "ಅಳಿಸು", edit: "ಸಂಪಾದಿಸು", search: "ಹುಡುಕು", today: "ಇಂದು", taken: "ತೆಗೆದುಕೊಂಡಿದೆ", skipped: "ಬಿಟ್ಟುಬಿಟ್ಟಿದೆ", missed: "ತಪ್ಪಿಹೋಗಿದೆ", snooze: "ಸ್ನೂಜ್", skip: "ಸ್ಕಿಪ್", addMedicine: "ಔಷಧಿ ಸೇರಿಸು", todaysMedicines: "ಇಂದಿನ ಔಷಧಿಗಳು", activeTreatments: "ಸಕ್ರಿಯ ಚಿಕಿತ್ಸೆಗಳು", needsAttention: "ಗಮನದ ಅಗತ್ಯವಿದೆ", recentHistory: "ಇತ್ತೀಚಿನ ಇತಿಹಾಸ", careTeam: "ಆರೈಕೆ ತಂಡ", createAccount: "ಖಾತೆ ರಚಿಸಿ", signIn: "ಸೈನ್ ಇನ್", password: "ಪಾಸ್‌ವರ್ಡ್", email: "ಇಮೇಲ್", name: "ಹೆಸರು", unlock: "ಅನ್‌ಲಾಕ್", appearance: "ಗೋಚರತೆ", language: "ಭಾಷೆ", notifications: "ಅಧಿಸೂಚನೆಗಳು", backup: "ಬ್ಯಾಕಪ್", export: "ರಫ್ತು", patient: "ರೋಗಿ", medicine: "ಔಷಧಿ", dose: "ಡೋಸ್", notes: "ಟಿಪ್ಪಣಿಗಳು" },
+  ml: { dashboard: "ഡാഷ്‌ബോർഡ്", medicines: "എന്റെ മരുന്നുകൾ", schedule: "ഇന്നത്തെ ഷെഡ്യൂൾ", prescriptions: "കുറിപ്പടികൾ", documents: "രേഖകൾ", history: "മെഡിക്കൽ ഹിസ്റ്ററി", family: "കുടുംബാംഗങ്ങൾ", doctors: "ഡോക്ടർമാർ", inventory: "ഇൻവെന്ററി", reports: "റിപ്പോർട്ടുകൾ", settings: "സെറ്റിംഗ്സ്", add: "ചേർക്കുക", save: "സേവ് ചെയ്യുക", cancel: "റദ്ദാക്കുക", close: "അടയ്ക്കുക", delete: "മായ്ക്കുക", edit: "എഡിറ്റ് ചെയ്യുക", search: "തിരയുക", today: "ഇന്ന്", taken: "കഴിച്ചവ", skipped: "ഒഴിവാക്കിയവ", missed: "നഷ്ടപ്പെട്ടവ", snooze: "മാറ്റിവെക്കുക", skip: "ഒഴിവാക്കുക", addMedicine: "മരുന്ന് ചേർക്കുക", todaysMedicines: "ഇന്നത്തെ മരുന്നുകൾ", activeTreatments: "സജീവ ചികിത്സകൾ", needsAttention: "ശ്രദ്ധ ആവശ്യമാണ്", recentHistory: "സമീപകാല ചരിത്രം", careTeam: "കെയർ ടീം", createAccount: "അക്കൗണ്ട് ഉണ്ടാക്കുക", signIn: "സൈൻ ഇൻ ചെയ്യുക", password: "പാസ്‌വേഡ്", email: "ഇമെയിൽ", name: "പേര്", unlock: "അൺലോക്ക്", appearance: "രൂപം", language: "ഭാഷ", notifications: "നോട്ടിഫിക്കേഷനുകൾ", backup: "ബാക്കപ്പ്", export: "എക്സ്പോർട്ട്", patient: "രോഗി", medicine: "മരുന്ന്", dose: "ഡോസ്", notes: "കുറിപ്പുകൾ" },
+  gu: { dashboard: "ડેશબોર્ડ", medicines: "મારી દવાઓ", schedule: "આજનો કાર્યક્રમ", prescriptions: "પ્રિસ્ક્રિપ્શન", documents: "દસ્તાવેજો", history: "તબીબી ઇતિહાસ", family: "પરિવારના સભ્યો", doctors: "ડૉક્ટરો", inventory: "ઇન્વેન્ટરી", reports: "રિપોર્ટ્સ", settings: "સેટિંગ્સ", add: "ઉમેરો", save: "સેવ કરો", cancel: "રદ કરો", close: "બંધ કરો", delete: "કાઢી નાખો", edit: "સંપાદિત કરો", search: "શોધો", today: "આજે", taken: "લીધેલ", skipped: "છોડી દીધેલ", missed: "ચૂકી ગયેલ", snooze: "સ્નૂઝ", skip: "છોડો", addMedicine: "દવા ઉમેરો", todaysMedicines: "આજની દવાઓ", activeTreatments: "સક્રિય સારવાર", needsAttention: "ધ્યાન આપવાની જરૂર છે", recentHistory: "તાજેતરનો ઇતિહાસ", careTeam: "કેર ટીમ", createAccount: "એકાઉન્ટ બનાવો", signIn: "સાઇન ઇન કરો", password: "પાસવર્ડ", email: "ઇમેઇલ", name: "નામ", unlock: "અનલોક કરો", appearance: "દેખાવ", language: "ભાષા", notifications: "નોટિફિકેશન", backup: "બેકઅપ", export: "એક્સપોર્ટ", patient: "દર્દી", medicine: "દવા", dose: "ડોઝ", notes: "નોંધો" },
+  pa: { dashboard: "ਡੈਸ਼ਬੋਰਡ", medicines: "ਮੇਰੀਆਂ ਦਵਾਈਆਂ", schedule: "ਅੱਜ ਦਾ ਸ਼ਡਿਊਲ", prescriptions: "ਪਰਚੀਆਂ", documents: "ਦਸਤਾਵੇਜ਼", history: "ਮੈਡੀਕਲ ਹਿਸਟਰੀ", family: "ਪਰਿਵਾਰਕ ਮੈਂਬਰ", doctors: "ਡਾਕਟਰ", inventory: "ਇਨਵੈਂਟਰੀ", reports: "ਰਿਪੋਰਟਸ", settings: "ਸੈਟਿੰਗਜ਼", add: "ਜੋੜੋ", save: "ਸੇਵ ਕਰੋ", cancel: "ਰੱਦ ਕਰੋ", close: "ਬੰਦ ਕਰੋ", delete: "ਡਿਲੀਟ ਕਰੋ", edit: "ਐਡਿਟ ਕਰੋ", search: "ਸਰਚ ਕਰੋ", today: "ਅੱਜ", taken: "ਲਈਆਂ ਗਈਆਂ", skipped: "ਛੱਡੀਆਂ ਗਈਆਂ", missed: "ਛੁੱਟ ਗਈਆਂ", snooze: "ਸਨਾਊਜ਼", skip: "ਸਕਿਪ", addMedicine: "ਦਵਾਈ ਸ਼ਾਮਲ ਕਰੋ", todaysMedicines: "ਅੱਜ ਦੀਆਂ ਦਵਾਈਆਂ", activeTreatments: "ਐਕਟਿਵ ਇਲਾਜ", needsAttention: "ਧਿਆਨ ਦੇਣ ਦੀ ਲੋੜ ਹੈ", recentHistory: "ਹਾਲੀਆ ਹਿਸਟਰੀ", careTeam: "ਕੇਅਰ ਟੀਮ", createAccount: "ਅਕਾਊਂਟ ਬਣਾਓ", signIn: "ਸਾਈਨ ਇਨ", password: "ਪਾਸਵਰਡ", email: "ਈਮੇਲ", name: "ਨਾਮ", unlock: "ਅਨਲੌਕ", appearance: "ਦਿੱਖ", language: "ਭਾਸ਼ਾ", notifications: "ਨੋਟੀਫਿਕੇਸ਼ਨ", backup: "ਬੈਕਅੱਪ", export: "ਐਕਸਪੋਰਟ", patient: "ਮਰੀਜ਼", medicine: "ਦਵਾਈ", dose: "ਡੋਜ਼", notes: "ਨੋਟਸ" },
+  or: { dashboard: "ଡ୍ୟାସବୋର୍ଡ", medicines: "ମୋର ଔଷଧ", schedule: "ଆଜିର କାର୍ଯ୍ୟସୂଚୀ", prescriptions: "ପ୍ରେସକ୍ରିପସନ୍", documents: "ଦଲିଲ", history: "ଡାକ୍ତରୀ ଇତିହାସ", family: "ପରିବାର ସଦସ୍ୟ", doctors: "ଡାକ୍ତର", inventory: "ଇନଭେଣ୍ଟୋରୀ", reports: "ରିପୋର୍ଟ", settings: "ସେଟିଂସ୍", add: "ଯୋଡନ୍ତୁ", save: "ସେଭ୍ କରନ୍ତୁ", cancel: "ବାତିଲ କରନ୍ତୁ", close: "ବନ୍ଦ କରନ୍ତୁ", delete: "ଡିଲିଟ୍ କରନ୍ତୁ", edit: "ସମ୍ପାଦନା କରନ୍ତୁ", search: "ସନ୍ଧାନ କରନ୍ତୁ", today: "ଆଜି", taken: "ନିଆଯାଇଛି", skipped: "ଛାଡି ଦିଆଯାଇଛି", missed: "ମିସ୍ ହୋଇଛି", snooze: "ସ୍ନୁଜ୍", skip: "ସ୍କିପ୍", addMedicine: "ଔଷଧ ଯୋଡନ୍ତୁ", todaysMedicines: "ଆଜିର ଔଷଧ", activeTreatments: "ସକ୍ରିୟ ଚିକିତ୍ସା", needsAttention: "ଧ୍ୟାନ ଆବଶ୍ୟକ", recentHistory: "ସାମ୍ପ୍ରତିକ ଇତିହାସ", careTeam: "ଯତ୍ନ ଦଳ", createAccount: "ଆକାଉଣ୍ଟ ତିଆରି କରନ୍ତୁ", signIn: "ସାଇନ୍ ଇନ୍ କରନ୍ତୁ", password: "ପାସୱାର୍ଡ", email: "ଇମେଲ୍", name: "ନାମ", unlock: "ଅନଲକ୍", appearance: "ଦୃଶ୍ୟ", language: "ଭାଷା", notifications: "ନୋଟିଫିକେସନ୍", backup: "ବ୍ୟାକଅପ୍", export: "ଏକ୍ସପୋର୍ଟ", patient: "ରୋଗୀ", medicine: "ଔଷଧ", dose: "ଡୋଜ୍", notes: "ନୋଟ୍ସ" },
+  ur: { dashboard: "ڈیش بورڈ", medicines: "میری دوائیں", schedule: "آج کا شیڈول", prescriptions: "پریسکپشنز", documents: "دستاویزات", history: "طبی تاریخ", family: "خاندانی افراد", doctors: "ڈاکٹرز", inventory: "انوینٹری", reports: "رپورٹس", settings: "سیٹنگز", add: "شامل کریں", save: "محفوظ کریں", cancel: "منسوخ کریں", close: "بند کریں", delete: "حذف کریں", edit: "ترمیم کریں", search: "تلاش کریں", today: "آج", taken: "لی گئی", skipped: "چھوڑی گئی", missed: "مس ہو گئیں", snooze: "سنوز", skip: "اسکپ", addMedicine: "دوا شامل کریں", todaysMedicines: "آج کی دوائیں", activeTreatments: "فعال علاج", needsAttention: "توجہ درکار ہے", recentHistory: "حالیہ تاریخ", careTeam: "کیئر ٹیم", createAccount: "اکاؤنٹ بنائیں", signIn: "سائن ان", password: "پاس ورڈ", email: "ای میل", name: "نام", unlock: "ان لاک", appearance: "ظاہری شکل", language: "زبان", notifications: "نوٹیفیکیشنز", backup: "بیک اپ", export: "ایکسپورٹ", patient: "مریض", medicine: "دوا", dose: "خوراک", notes: "نوٹس" },
+  as: { dashboard: "ডেশ্ববৰ্ড", medicines: "মোৰ ঔষধসমূহ", schedule: "আজিৰ সময়সূচী", prescriptions: "প্ৰেছক্ৰিপচন", documents: "নথিপত্ৰ", history: "চিকিৎসাৰ ইতিহাস", family: "পৰিয়ালৰ সদস্যসকল", doctors: "চিকিৎসকসকল", inventory: "ইনভেণ্টৰী", reports: "প্ৰতিবেদন", settings: "ছেটিংছ", add: "যোগ কৰক", save: "সংৰক্ষণ কৰক", cancel: "বাতিল কৰক", close: "বন্ধ কৰক", delete: "মচি পেলাওক", edit: "সম্পাদনা কৰক", search: "অনুসন্ধান কৰক", today: "আজি", taken: "গ্ৰহণ কৰা", skipped: "বাদ দিয়া", missed: "এৰাই চলা", snooze: "স্থগিত ৰাখক", skip: "বাদ দিয়ক", addMedicine: "ঔষধ যোগ কৰক", todaysMedicines: "আজিৰ ঔষধসমূহ", activeTreatments: "সক্ৰিয় চিকিৎসা", needsAttention: "মনোযোগৰ প্ৰয়োজন", recentHistory: "শেহতীয়া ইতিহাস", careTeam: "যত্ন গোট", createAccount: "একাউণ্ট খোলক", signIn: "লগ ইন কৰক", password: "পাছৱৰ্ড", email: "ইমেইল", name: "নাম", unlock: "আনলক কৰক", appearance: "চেহেৰা", language: "ভাষা", notifications: "জাননী", backup: "বেকআপ", export: "এক্সপোৰ্ট কৰক", patient: "ৰোগী", medicine: "ঔষধ", dose: "মাত্ৰা", notes: "টোকা" },
+  es: { dashboard: "Panel", medicines: "Mis medicinas", schedule: "Horario de hoy", prescriptions: "Recetas", documents: "Documentos", history: "Historial médico", family: "Familiares", doctors: "Médicos", inventory: "Inventario", reports: "Informes", settings: "Ajustes", add: "Añadir", save: "Guardar", cancel: "Cancelar", close: "Cerrar", delete: "Eliminar", edit: "Editar", search: "Buscar", today: "Hoy", taken: "Tomada", skipped: "Omitida", missed: "Perdida", snooze: "Posponer", skip: "Saltar", addMedicine: "Añadir medicina", todaysMedicines: "Medicinas de hoy", activeTreatments: "Tratamientos activos", needsAttention: "Requiere atención", recentHistory: "Historial reciente", careTeam: "Equipo de cuidado", createAccount: "Crear cuenta", signIn: "Iniciar sesión", password: "Contraseña", email: "Correo electrónico", name: "Nombre", unlock: "Desbloquear", appearance: "Apariencia", language: "Idioma", notifications: "Notificaciones", backup: "Copia de seguridad", export: "Exportar", patient: "Paciente", medicine: "Medicina", dose: "Dosis", notes: "Notas" },
+  fr: { dashboard: "Tableau de bord", medicines: "Mes médicaments", schedule: "Programme du jour", prescriptions: "Ordonnances", documents: "Documents", history: "Antécédents médicaux", family: "Membres de la famille", doctors: "Médecins", inventory: "Stock", reports: "Rapports", settings: "Paramètres", add: "Ajouter", save: "Enregistrer", cancel: "Annuler", close: "Fermer", delete: "Supprimer", edit: "Modifier", search: "Rechercher", today: "Aujourd'hui", taken: "Prise", skipped: "Ignorée", missed: "Manquée", snooze: "Reporter", skip: "Passer", addMedicine: "Ajouter un médicament", todaysMedicines: "Médicaments du jour", activeTreatments: "Traitements en cours", needsAttention: "À surveiller", recentHistory: "Historique récent", careTeam: "Équipe soignante", createAccount: "Créer un compte", signIn: "Se connecter", password: "Mot de passe", email: "E-mail", name: "Nom", unlock: "Déverrouiller", appearance: "Apparence", language: "Langue", notifications: "Notifications", backup: "Sauvegarde", export: "Exporter", patient: "Patient", medicine: "Médicament", dose: "Dose", notes: "Notes" },
+  ar: { dashboard: "لوحة التحكم", medicines: "أدويتي", schedule: "جدول اليوم", prescriptions: "الوصفات الطبية", documents: "المستندات", history: "السجل الطبي", family: "أفراد الأسرة", doctors: "الأطباء", inventory: "المخزون", reports: "التقارير", settings: "الإعدادات", add: "إضافة", save: "حفظ", cancel: "إلغاء", close: "إغلاق", delete: "حذف", edit: "تعديل", search: "بحث", today: "اليوم", taken: "تم أخذها", skipped: "تم تخطيها", missed: "فائتة", snooze: "تأجيل", skip: "تخطي", addMedicine: "إضافة دواء", todaysMedicines: "أدوية اليوم", activeTreatments: "العلاجات النشطة", needsAttention: "يحتاج إلى انتباه", recentHistory: "السجل الأخير", careTeam: "فريق الرعاية", createAccount: "إنشاء حساب", signIn: "تسجيل الدخول", password: "كلمة المرور", email: "البريد الإلكتروني", name: "الاسم", unlock: "إلغاء القفل", appearance: "المظهر", language: "اللغة", notifications: "الإشعارات", backup: "النسخ الاحتياطي", export: "تصدير", patient: "المريض", medicine: "الدواء", dose: "الجرعة", notes: "ملاحظات" },
+  id: { dashboard: "Dasbor", medicines: "Obat Saya", schedule: "Jadwal Hari Ini", prescriptions: "Resep", documents: "Dokumen", history: "Riwayat Medis", family: "Anggota Keluarga", doctors: "Dokter", inventory: "Persediaan", reports: "Laporan", settings: "Pengaturan", add: "Tambah", save: "Simpan", cancel: "Batal", close: "Tutup", delete: "Hapus", edit: "Ubah", search: "Cari", today: "Hari ini", taken: "Sudah diminum", skipped: "Dilewati", missed: "Terlewat", snooze: "Tunda", skip: "Lewati", addMedicine: "Tambah obat", todaysMedicines: "Obat hari ini", activeTreatments: "Perawatan aktif", needsAttention: "Perlu perhatian", recentHistory: "Riwayat terbaru", careTeam: "Tim perawatan", createAccount: "Buat akun", signIn: "Masuk", password: "Kata sandi", email: "Email", name: "Nama", unlock: "Buka kunci", appearance: "Tampilan", language: "Bahasa", notifications: "Notifikasi", backup: "Cadangan", export: "Ekspor", patient: "Pasien", medicine: "Obat", dose: "Dosis", notes: "Catatan" },
 };
-const t = k => (S?.settings?.lang && S.settings.lang !== 'en' ? (I18N[S.settings.lang] || {})[k] : null) || I18N_EN[k] || k;
+const LANG_NAMES = { en: "English", hi: "हिंदी", mr: "मराठी", bn: "বাংলা", ta: "தமிழ்", te: "తెలుగు", kn: "ಕನ್ನಡ", ml: "മലയാളം", gu: "ગુજરાતી", pa: "ਪੰਜਾਬੀ", or: "ଓଡ଼ିଆ", ur: "اردو", as: "অসমীয়া", es: "Español", fr: "Français", ar: "العربية", id: "Bahasa Indonesia" };
+const RTL_LANGS = ['ur', 'ar'];
+const t = k => {
+  const lang = (S && S.settings && S.settings.lang) || 'en';
+  const dict = I18N[lang] || {};
+  return dict[k] || I18N_EN[k] || k;
+};
 
 /* ---------- roles & permissions ---------- */
 const ROLES = {
@@ -778,18 +773,18 @@ let pendingProviderEmail = '';
 let pendingProviderName = '';
 let LOCKED = false;
 const NAV = [
-  { id: 'dashboard', icon: 'home', label: 'Dashboard' },
-  { id: 'medicines', icon: 'pill', label: 'My Medicines' },
-  { id: 'schedule', icon: 'clock', label: "Today's Schedule" },
-  { id: 'prescriptions', icon: 'scan', label: 'Prescriptions' },
-  { id: 'documents', icon: 'folder', label: 'Documents' },
-  { id: 'history', icon: 'timeline', label: 'Medical History' },
-  { id: 'family', icon: 'users', label: 'Family Members' },
-  { id: 'collaboration', icon: 'share', label: 'Collaboration' },
-  { id: 'doctors', icon: 'stethoscope', label: 'Doctors' },
-  { id: 'inventory', icon: 'box', label: 'Inventory' },
-  { id: 'reports', icon: 'chart', label: 'Reports' },
-  { id: 'settings', icon: 'settings', label: 'Settings' }
+  { id: 'dashboard', icon: 'home', label: 'Dashboard', key: 'dashboard' },
+  { id: 'medicines', icon: 'pill', label: 'My Medicines', key: 'medicines' },
+  { id: 'schedule', icon: 'clock', label: "Today's Schedule", key: 'schedule' },
+  { id: 'prescriptions', icon: 'scan', label: 'Prescriptions', key: 'prescriptions' },
+  { id: 'documents', icon: 'folder', label: 'Documents', key: 'documents' },
+  { id: 'history', icon: 'timeline', label: 'Medical History', key: 'history' },
+  { id: 'family', icon: 'users', label: 'Family Members', key: 'family' },
+  { id: 'collaboration', icon: 'share', label: 'Collaboration', key: 'collaboration' },
+  { id: 'doctors', icon: 'stethoscope', label: 'Doctors', key: 'doctors' },
+  { id: 'inventory', icon: 'box', label: 'Inventory', key: 'inventory' },
+  { id: 'reports', icon: 'chart', label: 'Reports', key: 'reports' },
+  { id: 'settings', icon: 'settings', label: 'Settings', key: 'settings' }
 ];
 const MOBILE_NAV = ['dashboard', 'medicines', 'schedule', 'documents', 'settings'];
 
@@ -828,6 +823,12 @@ const ICONS = {
 const icon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 /* ---------- theme ---------- */
+function applyLanguage() {
+  const lang = (S && S.settings && S.settings.lang) || 'en';
+  document.documentElement.lang = lang;
+  document.documentElement.dir = RTL_LANGS.includes(lang) ? 'rtl' : 'ltr';
+}
+
 function applyTheme() {
   const st = S.settings || {};
   let theme = st.theme || 'system';
@@ -1588,7 +1589,7 @@ function go(view, params = {}) {
 }
 function pageTitle() {
   const v = NAV.find(n => n.id === S.ui.view);
-  return v ? v.label : 'Dashboard';
+  return v ? t(v.key || v.id) : t('dashboard');
 }
 
 /* ---------- app shell ---------- */
@@ -1640,7 +1641,7 @@ function renderApp() {
       <main id="main" class="main" tabindex="-1"></main>
     </div>
     <nav class="bottomnav" aria-label="Mobile navigation">
-      ${MOBILE_NAV.map(id => { const n = NAV.find(x => x.id === id); const lbl = { dashboard: 'Home', medicines: 'Medicines', schedule: 'Schedule', documents: 'Records', settings: 'Profile' }[id] || n.label;
+      ${MOBILE_NAV.map(id => { const n = NAV.find(x => x.id === id); const lbl = t(n.key || n.id);
         return `<a href="#" data-act="nav" data-view="${id}" ${S.ui.view === id ? 'aria-current="page"' : ''}>${icon(n.icon, 20)}<span>${esc(lbl)}</span></a>`; }).join('')}
     </nav>
   </div>`;
@@ -1652,6 +1653,7 @@ function renderApp() {
 }
 function render() {
   applyTheme();
+  applyLanguage();
   if (!ACCOUNT) { renderAuth('signup'); return; }
   if (!SESSION) { renderAuth('login'); return; }
   if (LOCKED) { renderLock(); return; }
@@ -1715,8 +1717,8 @@ function doseRow(d, opts = {}) {
     ${doseStatusChip(d)}
     ${editable ? `<div class="dose-actions">
         <button class="btn ok xs" data-act="dose:taken" data-id="${d.id}" aria-label="Mark taken">${icon('check', 14)} Taken</button>
-        <button class="btn ghost xs" data-act="dose:snooze" data-id="${d.id}">Snooze</button>
-        <button class="btn ghost xs" data-act="dose:skip" data-id="${d.id}">Skip</button>
+        <button class="btn ghost xs" data-act="dose:snooze" data-id="${d.id}">${t('snooze')}</button>
+        <button class="btn ghost xs" data-act="dose:skip" data-id="${d.id}">${t('skip')}</button>
       </div>` : d.status === 'pending' && !allowed('dose.record') ? '<span class="hint">Read-only role</span>' : ''}
   </div>`;
 }
@@ -1793,7 +1795,7 @@ VIEWS.dashboard = () => {
       <div class="hint">14-day recorded adherence</div>
     </div>
     <div class="row">
-      ${allowed('med.edit') ? `<button class="btn primary" data-act="med:new">${icon('plus', 16)} Add medicine</button>` : ''}
+      ${allowed('med.edit') ? `<button class="btn primary" data-act="med:new">${icon('plus', 16)} ${t('addMedicine')}</button>` : ''}
       ${allowed('rx.add') ? `<button class="btn ghost" data-act="rx:upload">${icon('scan', 16)} Scan prescription</button>` : ''}
     </div>
   </div>
@@ -1808,7 +1810,7 @@ VIEWS.dashboard = () => {
   <div class="split">
     <div class="grid" style="gap:14px">
       <section class="card">
-        <div class="card-head"><h2>Today's medicines</h2>
+        <div class="card-head"><h2>${t('todaysMedicines')}</h2>
           <div class="row"><a class="btn ghost sm" href="#" data-act="nav" data-view="schedule">Full schedule</a></div></div>
         <div class="card-body" style="display:grid;gap:8px">
           ${todays.length ? todays.map(d => doseRow(d)).join('') : `<div class="empty">${icon('clock', 26)}<h3>Nothing scheduled today</h3><p>${allowed('med.edit') ? 'Add a medicine to start tracking doses and reminders.' : 'No active medicines for this profile.'}</p>${allowed('med.edit') ? '<button class="btn primary" data-act="med:new">Add your first medicine</button>' : ''}</div>`}
@@ -1846,7 +1848,7 @@ VIEWS.dashboard = () => {
       </section>` : ''}
 
       <section class="card">
-        <div class="card-head"><h2>Recent history</h2><a class="btn ghost sm" href="#" data-act="nav" data-view="history">All</a></div>
+        <div class="card-head"><h2>${t('recentHistory')}</h2><a class="btn ghost sm" href="#" data-act="nav" data-view="history">All</a></div>
         <div class="card-body">
           <div class="timeline">
             ${S.events.filter(e => e.profileId === S.activeProfileId).slice(0, 5).map(e => `<div class="tl-item ${e.type === 'dose' && /Missed/.test(e.title) ? 'danger' : e.type === 'refill' ? 'warn' : ''}">
@@ -1856,7 +1858,7 @@ VIEWS.dashboard = () => {
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>Care team</h2><a class="btn ghost sm" href="#" data-act="nav" data-view="collaboration">Manage</a></div>
+        <div class="card-head"><h2>${t('careTeam')}</h2><a class="btn ghost sm" href="#" data-act="nav" data-view="collaboration">Manage</a></div>
         <div class="card-body" style="display:grid;gap:10px">
           ${S.doctors.filter(d => d.profileId === S.activeProfileId).slice(0, 3).map(d => `<div class="row" style="gap:9px"><span class="avatar">${esc(initials(d.name))}</span>
             <div style="min-width:0;flex:1"><div style="font-weight:600;font-size:.88rem">${esc(d.name)}</div><div class="hint">${esc(d.specialization || 'Doctor')}${d.clinic ? ' · ' + esc(d.clinic) : ''}</div></div></div>`).join('')}
@@ -1881,7 +1883,7 @@ VIEWS.medicines = () => {
     <div>
       <p class="hint" style="margin:0">Allopathy, Homeopathy and Ayurveda are kept as separate systems — never merged into one category.</p>
     </div>
-    ${allowed('med.edit') ? `<button class="btn primary" data-act="med:new">${icon('plus', 16)} Add medicine</button>` : ''}
+    ${allowed('med.edit') ? `<button class="btn primary" data-act="med:new">${icon('plus', 16)} ${t('addMedicine')}</button>` : ''}
   </div>
   <div class="flex-between mb" style="gap:10px">
     <div class="pill-tabs" role="tablist" aria-label="Medicine system">
@@ -4121,7 +4123,7 @@ VIEWS.settings = () => {
   <div class="split">
     <div class="grid" style="gap:14px">
       <section class="card">
-        <div class="card-head"><h2>Appearance</h2></div>
+        <div class="card-head"><h2>${t('appearance')}</h2></div>
         <div class="card-body" style="display:grid;gap:14px">
           <div class="flex-between"><div><b style="font-size:.9rem">Theme</b><div class="hint">Light, dark or follow your device.</div></div>
             <div class="seg" role="group" aria-label="Theme">${[['light','Light'],['dark','Dark'],['system','System']].map(([k, l]) => `<button data-act="set:theme" data-v="${k}" aria-pressed="${st.theme === k}">${l}</button>`).join('')}</div></div>
@@ -4218,10 +4220,13 @@ VIEWS.settings = () => {
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>Language &amp; formats</h2></div>
+        <div class="card-head"><h2>${t('language')} &amp; formats</h2></div>
         <div class="card-body" style="display:grid;gap:12px">
           <div class="flex-between"><div><b style="font-size:.9rem">Interface language</b><div class="hint">Navigation and common labels.</div></div>
-            <div class="seg">${[['en','English'],['hi','हिंदी'],['mr','मराठी']].map(([k, l]) => `<button data-act="set:lang" data-v="${k}" aria-pressed="${st.lang === k}">${l}</button>`).join('')}</div></div>
+            <select class="select" id="langSelect" data-act="set:lang">
+              ${Object.entries(LANG_NAMES).map(([k, l]) => `<option value="${k}" ${st.lang === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+            </select>
+            <div class="hint" style="margin-top:6px">Navigation and the main buttons are translated. Long explanations, toasts and report text stay in English for now.</div></div>
           <div class="hint">Dates use Indian format (dd/mm/yyyy), times use 12-hour with AM/PM, timezone ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}.</div>
         </div>
       </section>
@@ -4879,7 +4884,12 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'set:theme': el => { S.settings.theme = el.dataset.v; save(); render(); },
   'set:accent': el => { S.settings.accent = el.dataset.v; save(); render(); },
   'set:contrast': () => { S.settings.contrast = S.settings.contrast === 'high' ? 'normal' : 'high'; save(); render(); },
-  'set:lang': el => { S.settings.lang = el.dataset.v; save(); render(); },
+  'set:lang': el => {
+    S.settings.lang = el.dataset.v || el.value;
+    save();
+    applyLanguage();
+    render();
+  },
   'set:sound': () => { S.settings.sound = !S.settings.sound; save(); render(); },
   'set:bio': () => { S.settings.bio = S.settings.bio === false ? true : false; save(); render(); },
   'set:notif': async () => {
