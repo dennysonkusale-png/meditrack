@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.1.0';
+const BUILD_STAMP = 'build 2026-12-18 · v1.2.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -728,7 +728,11 @@ function adherenceStats(pid, days = 14) {
 <script>
 'use strict';
 /* ================= shell, auth, routing ================= */
-let SESSION = null;      // {userId, at}
+let SESSION = null;      // {userId, at, exp}
+let LOCK_FAILS = 0;      // wrong PIN attempts since the last unlock
+let LOCK_MODE = 'auto';  // 'auto' | 'password'
+let pendingProviderEmail = '';
+let pendingProviderName = '';
 let LOCKED = false;
 const NAV = [
   { id: 'dashboard', icon: 'home', label: 'Dashboard' },
@@ -850,6 +854,150 @@ function confirmDialog(title, message, confirmLabel, onYes, danger = true) {
   });
 }
 
+/* ================= sign-in providers (Google / Zoho) ================= */
+/* The vault stays local; these only prove which email you are. The ID token is verified
+   properly: issuer, audience, expiry and the provider's signature over the JWKS. */
+function authProviders() {
+  S.settings.auth = S.settings.auth || { googleClientId: '', zohoClientId: '', zohoIssuer: 'https://accounts.zoho.in' };
+  return S.settings.auth;
+}
+const IN_APP_SHELL = !!(window.AndroidOcr || window.AndroidBio);
+
+const b64urlDecode = str => {
+  const pad = str.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(pad + '='.repeat((4 - pad.length % 4) % 4));
+  return dec.decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+};
+const b64urlToBytes = str => {
+  const pad = str.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(pad + '='.repeat((4 - pad.length % 4) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+};
+const b64urlOf = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function oidcDiscovery(issuer) {
+  const res = await fetch(issuer.replace(/\/$/, '') + '/.well-known/openid-configuration');
+  if (!res.ok) throw new Error(`could not read the provider configuration (${res.status})`);
+  return res.json();
+}
+
+async function verifyIdToken(idToken, { issuer, clientId }) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw new Error('the provider returned an unexpected token');
+  const header = JSON.parse(b64urlDecode(parts[0]));
+  const payload = JSON.parse(b64urlDecode(parts[1]));
+  if (!payload.exp || payload.exp * 1000 < Date.now()) throw new Error('the sign-in token has expired');
+  if (clientId && payload.aud !== clientId) throw new Error('the token was issued for a different app');
+  const disc = await oidcDiscovery(issuer);
+  if (disc.issuer !== payload.iss) throw new Error('the token came from an unexpected issuer');
+  const jwks = await fetch(disc.jwks_uri).then(r => r.json());
+  const jwk = (jwks.keys || []).find(k => k.kid === header.kid);
+  if (!jwk) throw new Error('the provider signing key was not found');
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(parts[2]), enc.encode(parts[0] + '.' + parts[1]));
+  if (!ok) throw new Error('the token signature did not verify');
+  if (!payload.email) throw new Error('the provider did not return an email address');
+  if (payload.email_verified === false) throw new Error('that email is not verified with the provider');
+  return payload;
+}
+
+async function loadGoogleScript() {
+  if (window.google && window.google.accounts) return;
+  await new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Google sign-in could not be loaded (offline or blocked)'));
+    document.head.appendChild(s);
+    setTimeout(() => reject(new Error('Google sign-in timed out')), 15000);
+  });
+}
+
+async function googleIdentity() {
+  const cfg = authProviders();
+  if (!cfg.googleClientId) throw new Error('Add a Google client ID in Settings → Unlock & sign-in first');
+  await loadGoogleScript();
+  const credential = await new Promise((resolve, reject) => {
+    window.google.accounts.id.initialize({
+      client_id: cfg.googleClientId,
+      auto_select: false,
+      callback: r => (r && r.credential) ? resolve(r.credential) : reject(new Error('Google returned no credential'))
+    });
+    window.google.accounts.id.prompt(notification => {
+      if (notification.isNotDisplayed && notification.isNotDisplayed()) reject(new Error('Google sign-in is not available in this browser'));
+      if (notification.isSkippedMoment && notification.isSkippedMoment()) reject(new Error('Google sign-in was dismissed'));
+    });
+  });
+  return verifyIdToken(credential, { issuer: 'https://accounts.google.com', clientId: cfg.googleClientId });
+}
+
+/* Zoho uses the standard OIDC authorisation-code flow with PKCE. It needs a client ID from
+   the Zoho API console whose redirect URI is this page. */
+async function zohoStart() {
+  const cfg = authProviders();
+  if (!cfg.zohoClientId) throw new Error('Add a Zoho client ID in Settings → Unlock & sign-in first');
+  const issuer = cfg.zohoIssuer || 'https://accounts.zoho.in';
+  const disc = await oidcDiscovery(issuer);
+  const verifier = b64urlOf(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64urlOf(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
+  const state = b64urlOf(crypto.getRandomValues(new Uint8Array(12)));
+  sessionStorage.setItem('mt_oidc', JSON.stringify({
+    verifier, state, issuer, clientId: cfg.zohoClientId, tokenEndpoint: disc.token_endpoint,
+    redirect: location.href.split('?')[0].split('#')[0]
+  }));
+  const url = new URL(disc.authorization_endpoint);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', cfg.zohoClientId);
+  url.searchParams.set('redirect_uri', location.href.split('?')[0].split('#')[0]);
+  url.searchParams.set('scope', 'openid email profile');
+  url.searchParams.set('state', state);
+  url.searchParams.set('code_challenge', challenge);
+  url.searchParams.set('code_challenge_method', 'S256');
+  location.assign(url.toString());
+}
+
+async function zohoFinish() {
+  const raw = sessionStorage.getItem('mt_oidc');
+  if (!raw) return null;
+  const cfg = JSON.parse(raw);
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  const err = params.get('error');
+  if (err) { sessionStorage.removeItem('mt_oidc'); throw new Error(params.get('error_description') || err); }
+  if (!code) return null;
+  if (params.get('state') !== cfg.state) throw new Error('the sign-in response did not match this request');
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code', code, client_id: cfg.clientId,
+    redirect_uri: cfg.redirect, code_verifier: cfg.verifier
+  });
+  const res = await fetch(cfg.tokenEndpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+  sessionStorage.removeItem('mt_oidc');
+  if (!res.ok) throw new Error(`the provider refused the token exchange (${res.status}) — this flow usually needs a small server`);
+  const tokens = await res.json();
+  if (!tokens.id_token) throw new Error('the provider did not return an identity token');
+  return verifyIdToken(tokens.id_token, { issuer: cfg.issuer, clientId: cfg.clientId });
+}
+
+/* A verified provider identity unlocks an existing local account with that email, or
+   pre-fills the sign-up form. It never creates a password-less vault. */
+async function applyProviderIdentity(profile, providerName) {
+  const email = String(profile.email || '').toLowerCase();
+  if (!ACCOUNT) {
+    pendingProviderEmail = email;
+    pendingProviderName = profile.name || '';
+    renderAuth('signup');
+    toast(`${providerName} verified`, `${email} — choose a password to finish creating this vault.`, 'ok');
+    return;
+  }
+  if ((ACCOUNT.email || '').toLowerCase() !== email) {
+    throw new Error(`this device's vault belongs to ${ACCOUNT.email}, not ${email}`);
+  }
+  logAudit('auth.provider', `Signed in with ${providerName}`);
+  await startSession(true);
+  toast(`Signed in with ${providerName}`, ACCOUNT.email, 'ok');
+}
+
 /* ---------- auth screens ---------- */
 function renderAuth(mode) {
   const root = $('#root');
@@ -876,8 +1024,8 @@ function renderAuth(mode) {
         <h1>${isSignup ? 'Create your account' : 'Welcome back'}</h1>
         <p class="lede">${isSignup ? 'One account per browser. Your records never leave this device unless you export them.' : 'Unlock your medicine vault with your password.'}</p>
         <form id="authForm" novalidate>
-          ${isSignup ? `<div class="field"><label for="aName">Full name</label><input class="input" id="aName" autocomplete="name" placeholder="e.g. Denny Sonkusale" required></div>
-          <div class="field"><label for="aEmail">Email</label><input class="input" id="aEmail" type="email" autocomplete="email" placeholder="you@example.com" required></div>` : ''}
+          ${isSignup ? `<div class="field"><label for="aName">Full name</label><input class="input" id="aName" autocomplete="name" placeholder="e.g. Denny Sonkusale" value="${esc(pendingProviderName)}" required></div>
+          <div class="field"><label for="aEmail">Email</label><input class="input" id="aEmail" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(pendingProviderEmail)}" required></div>` : ''}
           <div class="field"><label for="aPass">Password</label><input class="input" id="aPass" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" required></div>
           ${isSignup ? `<div class="field"><label for="aPass2">Confirm password</label><input class="input" id="aPass2" type="password" autocomplete="new-password" required></div>` : ''}
           <div class="err" id="authErr" role="alert"></div>
@@ -888,6 +1036,13 @@ function renderAuth(mode) {
         <p class="hint" style="margin-top:14px">${isSignup
           ? 'Passwords are hashed with PBKDF2-SHA256 (150,000 iterations). There is no password reset on this device — keep a backup of your exports.'
           : 'This app works fully offline. Use “Load sample data” after unlocking to explore with synthetic records.'}</p>
+        ${!IN_APP_SHELL ? `<div class="divider"></div>
+        <div class="stack" style="gap:8px">
+          ${authProviders().googleClientId ? `<button class="btn ghost block" type="button" data-act="auth:google">Continue with Google</button>` : ''}
+          ${authProviders().zohoClientId ? `<button class="btn ghost block" type="button" data-act="auth:zoho">Continue with Zoho Mail</button>` : ''}
+          ${!authProviders().googleClientId && !authProviders().zohoClientId
+            ? `<p class="hint" style="margin:0">Google and Zoho sign-in can be switched on in Settings → Unlock &amp; sign-in (needs your own client ID).</p>` : ''}
+        </div>` : `<p class="hint">In the app you have fingerprint unlock; Google and Zoho sign-in run in the browser version.</p>`}
         ${isSignup ? '' : `<div class="divider"></div><p class="hint">First time here? <a href="#" data-act="auth:signup">Create an account</a></p>`}
         ${isSignup ? `<p class="hint" style="margin-top:10px">Already have an account? <a href="#" data-act="auth:login">Sign in</a></p>` : ''}
         <p class="hint" style="margin-top:16px;font-size:.72rem;color:var(--muted)">MediTrack ${esc(BUILD_STAMP)} · runs entirely in this browser</p>
@@ -928,7 +1083,8 @@ function renderAuth(mode) {
   });
 }
 async function startSession() {
-  const keepDays = (arguments[0] === false) ? 1 : 30;      // "keep me signed in" defaults to on
+  const keepArg = arguments[0];
+  const keepDays = (keepArg === false || (keepArg === undefined && S.settings.keepSignedIn === false)) ? 1 : 30;
   SESSION = { userId: ACCOUNT.id, at: Date.now(), exp: Date.now() + keepDays * 86400000 };
   ACCOUNT.lastLogin = new Date().toISOString();
   ACCOUNT.logins = (ACCOUNT.logins || []).slice(0, 19).concat([{ at: ACCOUNT.lastLogin, agent: navigator.userAgent.slice(0, 90) }]);
@@ -961,6 +1117,47 @@ function bioUnlock() {
   });
 }
 
+/* ---- vault PIN: a fast unlock that never replaces the password for exports ---- */
+async function savePin(pin) {
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+  ACCOUNT.pin = { salt, hash: b64(await deriveBits(pin, unb64(salt))), len: pin.length };
+  await DB.set('account', ACCOUNT);
+  logAudit('auth.pin.set', 'Vault PIN set');
+}
+async function checkPin(pin) {
+  if (!ACCOUNT || !ACCOUNT.pin) return false;
+  const hash = b64(await deriveBits(String(pin), unb64(ACCOUNT.pin.salt)));
+  return hash === ACCOUNT.pin.hash;
+}
+function openPinSetup() {
+  const has = !!(ACCOUNT && ACCOUNT.pin);
+  openModal({
+    title: has ? 'Change vault PIN' : 'Set a vault PIN',
+    narrow: true,
+    body: `<p class="hint">A PIN unlocks the app quickly on this device. It does not replace your password for exports, and it is stored as a hash.</p>
+      <div class="field"><label for="pinPass">Current password</label><input class="input" id="pinPass" type="password" autocomplete="current-password" placeholder="Your account password"></div>
+      <div class="field"><label for="pinNew">New PIN (4–6 digits)</label><input class="input" id="pinNew" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="e.g. 2468"></div>
+      <div class="field"><label for="pinNew2">Confirm PIN</label><input class="input" id="pinNew2" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <div class="err" id="pinErr" role="alert"></div>`,
+    footer: `${has ? '<button class="btn danger" data-act="pin:remove">Remove PIN</button>' : ''}
+      <button class="btn ghost" data-act="modal:close">Cancel</button>
+      <button class="btn primary" id="pinSave">Save PIN</button>`,
+    onMount(w) {
+      w.querySelector('#pinSave').onclick = async () => {
+        const err = w.querySelector('#pinErr'); err.textContent = '';
+        const pass = w.querySelector('#pinPass').value;
+        const a = w.querySelector('#pinNew').value.trim(), b = w.querySelector('#pinNew2').value.trim();
+        if (b64(await deriveBits(pass, unb64(ACCOUNT.salt))) !== ACCOUNT.hash) return err.textContent = 'That password does not match.';
+        if (!/^\d{4,6}$/.test(a)) return err.textContent = 'Use 4 to 6 digits.';
+        if (a !== b) return err.textContent = 'The two PINs do not match.';
+        await savePin(a);
+        closeModal(); render();
+        toast('PIN saved', 'You can unlock with it on the lock screen.', 'ok');
+      };
+    }
+  });
+}
+
 function lockApp() {
   if (!ACCOUNT) return;
   if (PREVIEW) { toast('Preview build', 'Auto-lock is disabled while previewing.'); return; }
@@ -969,32 +1166,74 @@ function lockApp() {
   renderLock();
 }
 function renderLock() {
+  const pinSet = !!(ACCOUNT && ACCOUNT.pin);
+  const usePin = pinSet && LOCK_MODE !== 'password' && LOCK_FAILS < 5;
+  const bio = HAS_BIOMETRIC && S.settings.bio !== false;
   $('#root').innerHTML = `<div style="min-height:100vh;display:grid;place-items:center;padding:20px">
     <div class="card pad" style="max-width:400px;width:100%">
       <div class="row" style="margin-bottom:12px">${icon('lock')}<h1 style="font-size:1.2rem">Vault locked</h1></div>
       <p class="hint" style="margin-bottom:14px">For privacy, MediTrack locked after inactivity.</p>
-      <form id="lockForm"><div class="field"><label for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password" required></div>
-      <div class="err" id="lockErr" role="alert"></div>
-      <button class="btn primary block" type="submit">Unlock</button></form>
-      ${HAS_BIOMETRIC && S.settings.bio !== false ? `<button class="btn ghost block" id="bioBtn" style="margin-top:8px">${icon('lock', 15)} Unlock with fingerprint or face</button>` : ''}
+      ${usePin ? `
+        <form id="pinForm">
+          <div class="field"><label for="lockPin">${ACCOUNT.pin.len}-digit PIN</label>
+            <input class="input" id="lockPin" type="password" inputmode="numeric" maxlength="${ACCOUNT.pin.len}" autocomplete="off"
+              style="letter-spacing:.5em;font-size:1.2rem;text-align:center" placeholder="••••"></div>
+          <div class="err" id="lockErr" role="alert"></div>
+          <button class="btn primary block" type="submit">Unlock</button>
+        </form>
+        <button class="btn ghost block" id="usePass" style="margin-top:8px">Use password instead</button>
+      ` : `
+        <form id="lockForm">
+          <div class="field"><label for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password" required></div>
+          <div class="err" id="lockErr" role="alert">${LOCK_FAILS >= 5 && pinSet ? 'Too many wrong PINs — use your password.' : ''}</div>
+          <button class="btn primary block" type="submit">Unlock</button>
+        </form>
+        ${pinSet ? `<button class="btn ghost block" id="usePinBtn" style="margin-top:8px">Use PIN instead</button>` : ''}
+      `}
+      ${bio ? `<button class="btn ghost block" id="bioBtn" style="margin-top:8px">${icon('lock', 15)} Unlock with fingerprint or face</button>` : ''}
+      <p class="hint" style="margin-top:14px;text-align:center">${esc(ACCOUNT?.email || '')}</p>
     </div></div>`;
-  setTimeout(() => $('#lPass').focus(), 60);
+
+  const finish = why => {
+    LOCKED = false; LOCK_FAILS = 0; LOCK_MODE = 'auto';
+    logAudit('auth.unlock', why || 'Vault unlocked');
+    render();
+  };
+  const pinForm = $('#pinForm');
+  if (pinForm) {
+    setTimeout(() => $('#lockPin').focus(), 60);
+    pinForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const ok = await checkPin($('#lockPin').value);
+      if (ok) return finish('Vault unlocked with PIN');
+      LOCK_FAILS++;
+      $('#lockPin').value = '';
+      $('#lockErr').textContent = LOCK_FAILS >= 5 ? 'Too many attempts — use your password.' : `Wrong PIN (${5 - LOCK_FAILS} tries left).`;
+      if (LOCK_FAILS >= 5) renderLock();
+    });
+    const usePass = $('#usePass');
+    if (usePass) usePass.onclick = () => { LOCK_MODE = 'password'; renderLock(); };
+  }
+  const pinBtn = $('#usePinBtn');
+  if (pinBtn) pinBtn.onclick = () => { LOCK_MODE = 'auto'; renderLock(); };
+
+  const form = $('#lockForm');
+  if (form) {
+    setTimeout(() => $('#lPass').focus(), 60);
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const hash = await hashPassword($('#lPass').value, ACCOUNT.salt);
+      if (hash === ACCOUNT.hash) return finish('Vault unlocked');
+      $('#lockErr').textContent = 'Incorrect password.';
+    });
+  }
   const bioBtn = $('#bioBtn');
   if (bioBtn) {
-    bioBtn.onclick = () => bioUnlock().then(() => {
-      LOCKED = false;
-      logAudit('auth.biometric', 'Vault unlocked with biometrics');
-      save();
-      render();
-    }).catch(err => { const el = $('#lockErr'); if (el) el.textContent = err.message === 'cancelled' ? 'Cancelled — enter your password.' : err.message; });
+    bioBtn.onclick = () => bioUnlock().then(() => finish('Vault unlocked with biometrics'))
+      .catch(err => { const el = $('#lockErr'); if (el) el.textContent = err.message === 'cancelled' ? 'Cancelled — try again.' : err.message; });
   }
-  $('#lockForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const hash = await hashPassword($('#lPass').value, ACCOUNT.salt);
-    if (hash === ACCOUNT.hash) { LOCKED = false; logAudit('auth.unlock', 'Vault unlocked'); render(); }
-    else $('#lockErr').textContent = 'Incorrect password.';
-  });
 }
+
 function signOut() {
   confirmDialog('Sign out?', 'Your data stays saved on this device. You will need your password to unlock again.', 'Sign out', () => {
     sessionStorage.removeItem(SESSION_KEY);
@@ -3284,6 +3523,29 @@ VIEWS.settings = () => {
       </section>
 
       <section class="card">
+        <div class="card-head"><h2>Unlock &amp; sign-in</h2></div>
+        <div class="card-body" style="display:grid;gap:13px">
+          <div class="flex-between"><div><b style="font-size:.9rem">Vault PIN</b>
+            <div class="hint">${ACCOUNT?.pin ? `Set — unlock with ${ACCOUNT.pin.len} digits` : 'Not set — a PIN unlocks the app quickly'}</div></div>
+            <button class="btn ghost sm" data-act="pin:set">${ACCOUNT?.pin ? 'Change' : 'Set PIN'}</button></div>
+          ${HAS_BIOMETRIC ? `<div class="flex-between"><div><b style="font-size:.9rem">Fingerprint or face unlock</b>
+            <div class="hint">Use the phone's biometrics on the lock screen.</div></div>
+            <button class="btn ghost sm" data-act="set:bio" aria-pressed="${st.bio !== false}">${st.bio !== false ? 'On' : 'Off'}</button></div>` : ''}
+          <div class="flex-between"><div><b style="font-size:.9rem">Keep me signed in</b>
+            <div class="hint">Stay signed in on this device for 30 days.</div></div>
+            <button class="btn ghost sm" data-act="set:keep" aria-pressed="${st.keepSignedIn !== false}">${st.keepSignedIn !== false ? 'On' : 'Off'}</button></div>
+          <div><b style="font-size:.9rem">Google sign-in</b>
+            <div class="hint" style="margin-bottom:5px">Web version only — Google blocks its sign-in inside app webviews. Create an OAuth client ID (Web application) in Google Cloud Console and paste it here.</div>
+            <input class="input" id="gClient" data-act="set:authKey" data-key="googleClientId" value="${esc(st.auth?.googleClientId || '')}" placeholder="…apps.googleusercontent.com" autocomplete="off"></div>
+          <div><b style="font-size:.9rem">Zoho Mail sign-in</b>
+            <div class="hint" style="margin-bottom:5px">Register an app in the Zoho API console, add this page as a redirect URI, then paste the client ID. Zoho may refuse the token exchange from a browser — a small server is the reliable route.</div>
+            <input class="input" id="zClient" data-act="set:authKey" data-key="zohoClientId" value="${esc(st.auth?.zohoClientId || '')}" placeholder="1000.XXXXXXXX" autocomplete="off" style="margin-bottom:6px">
+            <input class="input" id="zIssuer" data-act="set:authKey" data-key="zohoIssuer" value="${esc(st.auth?.zohoIssuer || 'https://accounts.zoho.in')}" placeholder="https://accounts.zoho.in" autocomplete="off"></div>
+          <div class="banner">${icon('lock')}<div><b>What a provider login does here.</b> It proves your email and signs you in to the vault on this device. The vault itself stays local, and the password (or PIN) is still what protects exports. Nothing is uploaded.</div></div>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="card-head"><h2>Text reading (OCR)</h2></div>
         <div class="card-body" style="display:grid;gap:12px">
           <div><b style="font-size:.9rem">Reader used when you scan a pack</b>
@@ -3926,6 +4188,26 @@ const ACTIONS = {
     toast(S.settings.notif ? 'Notifications enabled' : 'Notifications blocked', S.settings.notif ? 'You will get reminders even when this tab is in the background.' : 'Allow notifications in your browser settings to use them.', S.settings.notif ? 'ok' : 'warn');
   },
   'audit:show': () => showAuditLog(),
+  'pin:set': () => openPinSetup(),
+  'pin:remove': () => {
+    confirmDialog('Remove the vault PIN?', 'You will unlock with your password (or fingerprint) only.', 'Remove PIN', async () => {
+      delete ACCOUNT.pin;
+      await DB.set('account', ACCOUNT);
+      logAudit('auth.pin.remove', 'Vault PIN removed');
+      closeAllModals(); render();
+      toast('PIN removed', '', 'ok');
+    });
+  },
+  'set:keep': () => { S.settings.keepSignedIn = S.settings.keepSignedIn === false ? true : false; save(); render(); },
+  'auth:google': async () => {
+    try {
+      const id = await googleIdentity();
+      await applyProviderIdentity(id, 'Google');
+    } catch (e) { toast('Google sign-in failed', e.message || String(e), 'danger'); }
+  },
+  'auth:zoho': async () => {
+    try { await zohoStart(); } catch (e) { toast('Zoho sign-in failed', e.message || String(e), 'danger'); }
+  },
   'ocr:test': () => testReader(),
   'ocr:clear': () => {
     const cfg = ocrConfig();
@@ -3960,6 +4242,10 @@ document.addEventListener('change', e => {
   if (el.dataset.act === 'set:ocrProvider') {
     ocrConfig().provider = el.value; save(); render();
     toast('Reader changed', READER_LABEL[el.value] + ' will be used for the next scan.', 'ok');
+  }
+  if (el.dataset.act === 'set:authKey') {
+    authProviders()[el.dataset.key] = el.value.trim(); save();
+    toast('Saved', 'Provider setting kept in this browser only.', 'ok');
   }
   if (el.dataset.act === 'set:ocrKey') {
     ocrConfig()[el.dataset.key] = el.value.trim(); save();
@@ -4010,6 +4296,15 @@ setInterval(() => { if (SESSION && !LOCKED && S.ui.view === 'schedule') { sweepM
     ensureDoses(todayStr());
     sweepMissed();
     $('#boot')?.remove();
+    if (location.search && /[?&](code|error)=/.test(location.search) && sessionStorage.getItem('mt_oidc')) {
+      try {
+        const identity = await zohoFinish();
+        if (identity) await applyProviderIdentity(identity, 'Zoho');
+      } catch (e) {
+        toast('Zoho sign-in failed', e.message || String(e), 'danger');
+      }
+      try { history.replaceState({}, document.title, location.pathname); } catch (e) { /* ignore */ }
+    }
     if (HAS_DEVICE_READER) {
       const cfg = ocrConfig();
       if (!cfg.autoPicked) {
