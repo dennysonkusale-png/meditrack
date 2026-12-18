@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.4.0-preview';
+const BUILD_STAMP = 'build 2026-12-18 · v1.5.0-preview';
 const PREVIEW = true;                  // preview build: own storage, no password, demo data
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -1692,6 +1692,13 @@ VIEWS.dashboard = () => {
     </div>
 
     <div class="grid" style="gap:14px">
+      ${(!S.settings.lastBackupAt || (Date.now() - new Date(S.settings.lastBackupAt).getTime()) > 7 * 86400000) ? `<section class="card pad" style="border-color:var(--warn)">
+        <h3 style="margin-bottom:6px">Keep a copy you can restore</h3>
+        <p class="hint" style="margin-bottom:10px">${S.settings.lastBackupAt
+          ? `Last backup ${fmtDateTime(S.settings.lastBackupAt)}. A fresh one is worth taking.`
+          : 'These records live only on this device. A reinstall or cleared storage removes them.'}</p>
+        <button class="btn primary sm" data-act="data:export">Back up now</button>
+      </section>` : ''}
       ${(refills.length || expiring.length || docs.length) ? `<section class="card pad">
         <h3 style="margin-bottom:10px">Needs attention</h3>
         <div class="stack">
@@ -3964,9 +3971,13 @@ VIEWS.settings = () => {
       <section class="card">
         <div class="card-head"><h2>Data, export &amp; backup</h2></div>
         <div class="card-body" style="display:grid;gap:10px">
+          <div class="hint" style="margin-bottom:2px">${S.settings.lastBackupAt
+            ? `Last backup: <b>${fmtDateTime(S.settings.lastBackupAt)}</b>`
+            : '<b>No backup taken yet.</b> These records exist only on this device.'}</div>
           <div class="row">
-            <button class="btn ghost sm" data-act="data:export">${icon('download', 14)} Full backup (JSON)</button>
+            <button class="btn primary sm" data-act="data:export">${icon('download', 14)} Back up now</button>
             <button class="btn ghost sm" data-act="data:encrypted">${icon('lock', 14)} Encrypted backup</button>
+            ${(typeof window !== 'undefined' && window.AndroidSave && window.AndroidSave.share) ? `<button class="btn ghost sm" data-act="data:share">${icon('share', 14)} Share backup…</button>` : ''}
             <button class="btn ghost sm" data-act="data:csv">Medicines CSV</button>
             <button class="btn ghost sm" data-act="data:dosescsv">Dose log CSV</button>
           </div>
@@ -3976,6 +3987,9 @@ VIEWS.settings = () => {
             <button class="btn danger sm" data-act="data:wipe">Delete all data</button>
           </div>
           <p class="hint">Exports contain health information. The encrypted backup uses AES-GCM with a key derived from your password (PBKDF2, 200,000 iterations).</p>
+          <div class="banner warn">${icon('alert')}<div><b>Save the file outside this app.</b> In the app a folder picker opens — choose
+            Downloads, your SD card or Google Drive. A backup left inside the app is deleted when the app is uninstalled or its data is cleared.
+            Keep it in Files or Drive so you can import it after reinstalling.</div></div>
         </div>
       </section>
     </div>
@@ -4136,6 +4150,13 @@ function tickReminders(quiet) {
 
 /* ================= exports & import ================= */
 function downloadBlob(content, filename, type = 'application/json') {
+  // In the Android shell, hand the file to the system picker so the user chooses the folder.
+  if (window.AndroidSave && typeof window.AndroidSave.saveAs === 'function') {
+    try {
+      window.AndroidSave.saveAs(filename, type, btoa(unescape(encodeURIComponent(content))));
+      return;
+    } catch (e) { /* fall back to a normal download */ }
+  }
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -4146,6 +4167,7 @@ const stampName = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '
 function exportJSON() {
   const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: S };
   downloadBlob(JSON.stringify(data, null, 2), `meditrack-backup-${stampName()}.json`);
+  S.settings.lastBackupAt = new Date().toISOString();
   logAudit('data.export', 'Full JSON backup exported'); save();
   toast('Backup exported', 'Keep it somewhere safe — it contains health information.', 'ok');
 }
@@ -4155,6 +4177,7 @@ async function exportEncrypted() {
   const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), state: S };
   const encStr = await encryptJSON(data, pass);
   downloadBlob(encStr, `meditrack-encrypted-${stampName()}.json`, 'application/json');
+  S.settings.lastBackupAt = new Date().toISOString();
   logAudit('data.export.encrypted', 'Encrypted backup exported'); save();
   toast('Encrypted backup saved', 'AES-GCM encryption applied.', 'ok');
 }
@@ -4628,6 +4651,19 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'data:encrypted': () => exportEncrypted(),
   'data:csv': () => exportMedCSV(),
   'data:dosescsv': () => exportDoseCSV(),
+  'data:share': () => {
+    const payload = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: S };
+    const text = JSON.stringify(payload, null, 2);
+    const b64 = btoa(unescape(encodeURIComponent(text)));
+    if (window.AndroidSave && window.AndroidSave.share) {
+      window.AndroidSave.share(`meditrack-backup-${stampName()}.json`, 'application/json', b64);
+      S.settings.lastBackupAt = new Date().toISOString();
+      logAudit('data.export.share', 'Backup shared from the phone'); save();
+    } else {
+      downloadBlob(text, `meditrack-backup-${stampName()}.json`);
+      toast('Backup downloaded', 'Pick a folder outside the app when the browser asks.', 'ok');
+    }
+  },
   'data:import': () => importBackup(),
   'data:sample': () => loadSample(),
   'data:wipe': () => wipeAll()
