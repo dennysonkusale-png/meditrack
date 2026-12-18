@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.0.7';
+const BUILD_STAMP = 'build 2026-12-18 · v1.0.9';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -1784,7 +1784,7 @@ function parseMedicineText(text, ocrConfidence, words) {
 }
 
 /* ---- modal state ---- */
-const SCAN = { busy: false, error: '', image: '', original: '', text: '', conf: 0, cands: [], words: [], pass: '', stage: 'idle' };
+const SCAN = { busy: false, error: '', image: '', original: '', text: '', conf: 0, cands: [], words: [], selected: new Set(), pass: '', stage: 'idle' };
 const MSEARCH = { q: '', items: [], busy: false, onlineBusy: false, note: '', error: '' };
 
 function confWord(c) { return c >= 0.85 ? 'high' : c >= 0.65 ? 'medium' : 'low'; }
@@ -1822,8 +1822,22 @@ function scanPaneHTML() {
       <button class="btn ghost xs" data-act="scan:reread" type="button">${icon('scan', 13)} Read again with stronger settings</button>
     </div>` : ''}
     ${s.words.length ? `<div style="margin-top:12px">
-      <div class="label" style="margin-bottom:6px">Words read from the photo — tap the right one</div>
-      <div class="row tight" style="gap:6px">${s.words.slice(0, 14).map((w, i) => `<button type="button" class="chip outline" style="cursor:pointer;font-size:.78rem;padding:4px 10px" data-act="scan:word" data-i="${i}">${esc(w.text)}</button>`).join('')}</div>
+      <div class="label" style="margin-bottom:6px">Words read from the photo — tap one or more, in any order</div>
+      <div class="row tight" style="gap:6px">${s.words.slice(0, 18).map((w, i) => {
+        const on = s.selected.has(i);
+        return `<button type="button" id="scanChip-${i}" class="chip ${on ? 'accent' : 'outline'}" aria-pressed="${on}"
+          style="cursor:pointer;font-size:.78rem;padding:4px 10px" data-act="scan:word" data-i="${i}">${on ? '✓ ' : ''}${esc(w.text)}</button>`;
+      }).join('')}</div>
+      <div id="scanSel">${scanSelHTML()}</div>
+    </div>` : ''}
+    ${s.text ? `<div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2)">
+      <div class="label" style="margin-bottom:4px">Or use everything the reader saw</div>
+      <div class="ocr-text" style="max-height:110px;margin:0 0 8px">${esc(cleanWholeText(s.text).slice(0, 400) || s.text.slice(0, 400))}</div>
+      <div class="row" style="gap:6px">
+        <button class="btn sm" data-act="scan:alltext" type="button">Use all text as the name</button>
+        <button class="btn ghost sm" data-act="scan:copy" type="button">Copy text</button>
+      </div>
+      <div class="hint" style="margin-top:6px">Useful when the name is printed in a way the matcher cannot split. You can trim it in the field afterwards.</div>
     </div>` : ''}
     ${s.cands.length ? `<div style="margin-top:12px;display:grid;gap:8px">
       <div class="label" style="margin-bottom:2px">Possible names</div>
@@ -1831,6 +1845,66 @@ function scanPaneHTML() {
     </div>` : ''}
     ${s.text && s.stage === 'done' ? `<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Text read from the photo</summary><div class="ocr-text">${esc(s.text)}</div></details>` : ''}
     <div class="banner" style="margin-top:12px">${icon('info')}<div><b>Names only.</b> Always check the printed pack and your prescription. MediTrack does not work out the dose, the strength or the composition for you.</div></div>`;
+}
+
+/* Keep the words in the order they are printed on the pack, so a multi-word name
+   reads correctly when several chips are selected. */
+function orderWords(words) {
+  const noise = /^(mfg|ltd|pvt|by|batch|exp|expiry|mrp|rs|tab|cap|syp|the|and|its|for|of|with|each|net|wt|vol|ip|usp|bp|india|use|apply|only|external|before|after|contains)$/i;
+  const kept = (words || [])
+    .filter(w => /^[A-Za-z][A-Za-z-]{2,}$/.test((w.text || '').trim()))
+    .filter(w => !noise.test(w.text.trim()))
+    .filter(w => (w.confidence || 0) >= 45)
+    .filter((w, i, arr) => arr.findIndex(x => x.text.toLowerCase() === w.text.trim().toLowerCase()) === i);
+  const withBox = kept.filter(w => w.bbox);
+  const without = kept.filter(w => !w.bbox);
+  withBox.sort((a, b) => (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0));
+  return [...withBox, ...without].slice(0, 18);
+}
+
+/* Everything the reader saw, cleaned of label boilerplate, for people who would rather
+   edit one block than pick words. */
+function cleanWholeText(text) {
+  const noise = /^(mfg|mfd|manufactured|marketed|batch|b\.?\s?no|exp|expiry|exp\.?\s?date|mrp|rs\.?|price|store|keep|read|for external use|usv|ltd|pvt|gsk|sun pharma|cipla|alkem|torrent)\b/i;
+  return String(text || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !noise.test(l))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scanSelHTML() {
+  if (!SCAN.selected.size) return '';
+  return `<div style="margin-top:10px;padding:10px 12px;border:1px solid var(--accent-line);border-radius:11px;background:var(--accent-soft)">
+    <div style="font-size:.78rem;color:var(--muted);font-weight:700;letter-spacing:.03em;text-transform:uppercase">Selected name</div>
+    <div style="font-weight:650;font-size:.95rem;margin:2px 0 8px;overflow-wrap:break-word">${esc(selectedWordsText())}</div>
+    <div class="row" style="gap:6px">
+      <button class="btn primary sm" data-act="scan:words:apply" type="button">Use this name</button>
+      <button class="btn ghost sm" data-act="scan:words:append" type="button">Add to the field</button>
+      <button class="btn ghost sm" data-act="scan:words:clear" type="button">Clear</button>
+    </div>
+  </div>`;
+}
+
+/* Toggling a chip must not rebuild the sheet — that would jump the scroll position on a phone. */
+function refreshScanSelection() {
+  SCAN.words.forEach((w, i) => {
+    const el = document.getElementById('scanChip-' + i);
+    if (!el) return;
+    const on = SCAN.selected.has(i);
+    el.className = 'chip ' + (on ? 'accent' : 'outline');
+    el.setAttribute('aria-pressed', String(on));
+    el.textContent = (on ? '✓ ' : '') + w.text;
+  });
+  const box = document.getElementById('scanSel');
+  if (box) box.innerHTML = scanSelHTML();
+}
+
+function selectedWordsText() {
+  const picked = [...SCAN.selected].sort((a, b) => a - b).map(i => (SCAN.words[i] || {}).text || '').filter(Boolean);
+  return picked.join(' ');
 }
 
 function renderScan() {
@@ -1861,7 +1935,7 @@ async function runPackOCR(file, forceSecondPass) {
   // accepts a File from the picker or an already-read data URL (the "read again" path)
   SCAN.original = typeof file === 'string' ? file : await fileToDataUrl(file);
   SCAN.image = SCAN.original;
-  SCAN.busy = true; SCAN.error = ''; SCAN.cands = []; SCAN.text = ''; SCAN.words = []; SCAN.stage = 'idle'; SCAN.pass = '';
+  SCAN.busy = true; SCAN.error = ''; SCAN.cands = []; SCAN.text = ''; SCAN.words = []; SCAN.selected.clear(); SCAN.stage = 'idle'; SCAN.pass = '';
   renderScan();
   const attempts = [];
   try {
@@ -1872,11 +1946,7 @@ async function runPackOCR(file, forceSecondPass) {
       const dev = await readWithDevice(SCAN.original);
       SCAN.text = dev.text; SCAN.conf = dev.conf;
       SCAN.cands = parseMedicineText(dev.text, dev.conf, dev.words);
-      SCAN.words = (dev.words || [])
-        .filter(w => /^[A-Za-z][A-Za-z-]{2,}$/.test(w.text || '') && (w.confidence || 0) >= 45)
-        .sort((a, b) => (b.confidence || 0) - (a.confidence || 0))
-        .filter((w, i, arr) => arr.findIndex(x => x.text.toLowerCase() === w.text.toLowerCase()) === i)
-        .slice(0, 14);
+      SCAN.words = orderWords(dev.words || []);
       SCAN.pass = dev.source; SCAN.stage = 'done'; SCAN.busy = false;
       if (!SCAN.cands.length) SCAN.error = 'The name could not be matched. Try a closer photo, or pick a word below.';
       renderScan();
@@ -1923,12 +1993,7 @@ async function runPackOCR(file, forceSecondPass) {
     }
     SCAN.text = best.text;
     SCAN.conf = best.conf;
-    SCAN.words = (best.words || [])
-      .filter(w => /^[A-Za-z][A-Za-z-]{2,}$/.test(w.text) && w.confidence >= 45)
-      .filter(w => !/^(mfg|ltd|pvt|by|batch|exp|mrp|rs|tab|cap|syp|the|and|for|of|with|each|ip|usp|india)$/i.test(w.text))
-      .sort((a, b) => b.confidence - a.confidence)
-      .filter((w, i, arr) => arr.findIndex(x => x.text.toLowerCase() === w.text.toLowerCase()) === i)
-      .slice(0, 14);
+    SCAN.words = orderWords(best.words || []);
     SCAN.cands = parseMedicineText(best.text, best.conf, best.words);
     SCAN.pass = best.pass;
     SCAN.stage = 'done';
@@ -3640,15 +3705,59 @@ const ACTIONS = {
   'scan:open': () => { if (!allowed('med.edit')) return toast('Not permitted', 'Your role cannot add medicines.', 'danger'); openMedScan(); },
   'scan:take': () => { const f = $('#scanCam'); if (f) f.click(); },
   'scan:pick': () => { const f = $('#scanGal'); if (f) f.click(); },
-  'scan:again': () => { Object.assign(SCAN, { image: '', original: '', cands: [], text: '', words: [], error: '', pass: '', stage: 'idle' }); renderScan(); },
+  'scan:again': () => { Object.assign(SCAN, { image: '', original: '', cands: [], text: '', words: [], error: '', pass: '', stage: 'idle' }); SCAN.selected.clear(); renderScan(); },
   'scan:use': el => { const c = SCAN.cands[Number(el.dataset.i)]; if (c) applyMedPick(c); },
   'scan:manual': () => { while (modalStack.length > 1) closeModal(); const n = $('#mf_name'); if (n) n.focus(); },
   'scan:reread': () => { if (SCAN.original) runPackOCR(SCAN.original, true); },
   'scan:word': el => {
-    const w = SCAN.words[Number(el.dataset.i)];
-    if (!w) return;
-    const known = searchLocal(w.text, 1)[0];
-    applyMedPick(known && known.confidence >= 0.8 ? known : { name: w.text, strength: '', form: '', category: '' });
+    const i = Number(el.dataset.i);
+    if (!SCAN.words[i]) return;
+    if (SCAN.selected.has(i)) SCAN.selected.delete(i);
+    else if (SCAN.selected.size < 8) SCAN.selected.add(i);
+    else return toast('That is enough', 'Eight words is the most one medicine name needs.', 'warn');
+    refreshScanSelection();
+  },
+  'scan:words:clear': () => { SCAN.selected.clear(); refreshScanSelection(); },
+  'scan:alltext': () => {
+    const whole = cleanWholeText(SCAN.text) || String(SCAN.text || '').trim();
+    if (!whole) return toast('Nothing read', 'The photo produced no text — type the name in.', 'warn');
+    const capped = whole.length > 200 ? whole.slice(0, 200).replace(/[\s,;·-]+$/, '') : whole;
+    applyMedPick({ name: capped, strength: '', form: '', category: '' });
+    if (whole.length > 200) toast('Trimmed to 200 characters', 'The full text is in the box below the photo if you need the rest.', 'warn');
+  },
+  'scan:copy': async () => {
+    const text = String(SCAN.text || '').trim();
+    if (!text) return toast('Nothing to copy', 'The photo produced no text.', 'warn');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      else throw new Error('no clipboard');
+      toast('Text copied', 'Paste it wherever you need it.', 'ok');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('Text copied', '', 'ok'); }
+      catch (e2) { toast('Could not copy', 'Select the text in the box and copy it manually.', 'warn'); }
+      ta.remove();
+    }
+  },
+  'scan:words:apply': () => {
+    const text = selectedWordsText();
+    if (!text) return;
+    const known = searchLocal(text, 1)[0];
+    applyMedPick(known && known.confidence >= 0.85
+      ? { ...known, name: text }
+      : { name: text, strength: '', form: '', category: '' });
+  },
+  'scan:words:append': () => {
+    const text = selectedWordsText();
+    const field = $('#mf_name');
+    if (!text || !field) return;
+    field.value = field.value.trim() ? `${field.value.trim()} ${text}` : text;
+    SCAN.selected.clear();
+    refreshScanSelection();
+    field.focus();
+    toast('Added to the name', field.value, 'ok');
   },
   'msearch:open': () => { if (!allowed('med.edit')) return toast('Not permitted', 'Your role cannot add medicines.', 'danger'); openMedSearch(); },
   'msearch:online': () => onlineLookup(),
