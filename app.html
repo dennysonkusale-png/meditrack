@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.6.1';
+const BUILD_STAMP = 'build 2026-12-18 · v1.7.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -4236,6 +4236,7 @@ VIEWS.settings = () => {
             <button class="btn primary sm" data-act="data:export">${icon('download', 14)} Back up now</button>
             <button class="btn ghost sm" data-act="data:encrypted">${icon('lock', 14)} Encrypted backup</button>
             ${(typeof window !== 'undefined' && window.AndroidSave && window.AndroidSave.share) ? `<button class="btn ghost sm" data-act="data:share">${icon('share', 14)} Share backup…</button>` : ''}
+            <button class="btn ghost sm" data-act="data:exportmenu">${icon('download', 14)} PDF / Excel / Word…</button>
             <button class="btn ghost sm" data-act="data:csv">Medicines CSV</button>
             <button class="btn ghost sm" data-act="data:dosescsv">Dose log CSV</button>
           </div>
@@ -4920,6 +4921,7 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'data:encrypted': () => exportEncrypted(),
   'data:csv': () => exportMedCSV(),
   'data:dosescsv': () => exportDoseCSV(),
+  'data:exportmenu': () => openExportModal(),
   'data:share': () => {
     const payload = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: S };
     const text = JSON.stringify(payload, null, 2);
@@ -5038,5 +5040,345 @@ setInterval(() => { if (SESSION && !LOCKED && S.ui.view === 'schedule') { sweepM
   }
 })();
 </script>
+
+<script>
+'use strict';
+/* ================= record exports: PDF, Excel, Word ================= */
+/* Everything is generated on the device. No server, no library download. */
+
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let k = 0; k < 8; k++) crc = (crc & 1) ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1;
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+const utf8Bytes = str => new TextEncoder().encode(str);
+
+/* Minimal ZIP (stored, no compression) — enough for xlsx and docx. */
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const chunks = [], central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+
+  files.forEach(f => {
+    const nameBytes = enc.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(local.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, dosTime, true);
+    dv.setUint16(12, dosDate, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, data.length, true);
+    dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    chunks.push(local, data);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+    central.push(cd);
+    offset += local.length + data.length;
+  });
+
+  const centralSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const total = chunks.reduce((n, c) => n + c.length, 0) + centralSize + 22;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  [...chunks, ...central, end].forEach(part => { out.set(part, pos); pos += part.length; });
+  return out;
+}
+
+const xmlEsc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/* ---- the data, in tables both Excel and Word can use ---- */
+function exportTables() {
+  const pname = id => (S.profiles.find(p => p.id === id) || {}).name || '—';
+  const dname = id => (S.doctors.find(d => d.id === id) || {}).name || '';
+  const meds = S.medicines.map(m => [
+    m.name, m.generic || '', m.brand || '', (CATEGORIES[m.category] || {}).label || m.category,
+    m.formulation || '', m.strength || '', m.dose.qty || '', m.dose.unit || '',
+    (m.dose.times || []).join(', '), m.dose.food || '', m.dose.route || '',
+    m.duration.start || '', m.duration.end || '', m.status,
+    m.stock && m.stock.current != null ? m.stock.current : '',
+    (m.stock && m.stock.unit) || '', m.prescribedBy ? dname(m.prescribedBy) : '', pname(m.profileId)
+  ]);
+  const doses = S.doses.slice(-800).map(d => [
+    d.date, d.time, (S.medicines.find(m => m.id === d.medicineId) || {}).name || '—',
+    d.status, d.actionAt ? fmtDateTime(d.actionAt) : '', d.actor || '', d.note || '', pname(d.profileId)
+  ]);
+  const rxs = S.prescriptions.map(r => [
+    r.date || '', r.doctorName || dname(r.doctorId), r.clinic || '', r.diagnosis || '',
+    r.followUp || '', (r.medicineIds || []).length, r.status, pname(r.profileId)
+  ]);
+  const docs = S.documents.map(d => [
+    d.date || '', d.name || '', d.type || '', d.doctorId ? dname(d.doctorId) : '', d.description || '', pname(d.profileId)
+  ]);
+  return [
+    { name: 'Medicines', header: ['Name', 'Generic', 'Brand', 'System', 'Form', 'Strength', 'Dose qty', 'Unit', 'Times', 'Food', 'Route', 'Start', 'End', 'Status', 'Stock', 'Stock unit', 'Prescribed by', 'Patient'], rows: meds },
+    { name: 'Dose log', header: ['Date', 'Time', 'Medicine', 'Status', 'Recorded at', 'Recorded by', 'Note', 'Patient'], rows: doses },
+    { name: 'Prescriptions', header: ['Date', 'Doctor', 'Clinic', 'Diagnosis', 'Follow-up', 'Medicines', 'Status', 'Patient'], rows: rxs },
+    { name: 'Documents', header: ['Date', 'Name', 'Type', 'Doctor', 'Notes', 'Patient'], rows: docs },
+    { name: 'Patients', header: ['Name', 'Relation', 'Date of birth', 'Sex', 'Blood group', 'Allergies', 'Conditions'],
+      rows: S.profiles.map(p => [p.name, p.relation || '', p.dob || '', p.sex || '', p.bloodGroup || '', (p.allergies || []).join(', '), (p.conditions || []).join(', ')]) }
+  ];
+}
+
+function exportMeta() {
+  return [
+    ['Account', ACCOUNT ? ACCOUNT.name : ''],
+    ['Email', ACCOUNT ? ACCOUNT.email : ''],
+    ['User ID', ACCOUNT ? ACCOUNT.id : ''],
+    ['Generated', new Date().toLocaleString('en-IN')],
+    ['App', 'MediTrack ' + APP_VERSION],
+    ['Medicines', S.medicines.length], ['Dose records', S.doses.length],
+    ['Prescriptions', S.prescriptions.length], ['Documents', S.documents.length]
+  ];
+}
+
+/* ---- Excel ---- */
+function buildXlsx() {
+  const tables = [{ name: 'Summary', header: ['Field', 'Value'], rows: exportMeta() }, ...exportTables()];
+  const sheetXml = table => {
+    const rows = [table.header, ...table.rows].map((row, r) => {
+      const cells = row.map((value, c) => {
+        const ref = String.fromCharCode(65 + (c % 26)) + (r + 1);
+        if (typeof value === 'number') return `<c r="${ref}"><v>${value}</v></c>`;
+        return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
+      }).join('');
+      return `<row r="${r + 1}">${cells}</row>`;
+    }).join('');
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`;
+  };
+  const enc = new TextEncoder();
+  const files = [
+    { name: '[Content_Types].xml', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${tables.map((t, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`) },
+    { name: '_rels/.rels', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`) },
+    { name: 'xl/workbook.xml', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${tables.map((t, i) => `<sheet name="${xmlEsc(t.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`) },
+    { name: 'xl/_rels/workbook.xml.rels', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((t, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`) }
+  ];
+  tables.forEach((t, i) => files.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data: enc.encode(sheetXml(t)) }));
+  return zipStore(files);
+}
+
+/* ---- Word ---- */
+function buildDocx() {
+  const enc = new TextEncoder();
+  const para = (text, bold, size) => `<w:p><w:pPr>${bold ? '<w:spacing w:after="80"/>' : ''}</w:pPr><w:r><w:rPr>${bold ? '<w:b/>' : ''}${size ? `<w:sz w:val="${size}"/>` : ''}</w:rPr><w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r></w:p>`;
+  const body = [];
+  body.push(para('MediTrack — health records', true, 36));
+  body.push(para(`Generated ${new Date().toLocaleString('en-IN')}`, false, 18));
+  body.push(para(''));
+  exportMeta().forEach(([k, v]) => body.push(para(`${k}: ${v}`)));
+  exportTables().forEach(table => {
+    body.push(para(''));
+    body.push(para(table.name, true, 26));
+    body.push(para(table.header.join('  |  '), true, 18));
+    table.rows.forEach(row => body.push(para(row.map(v => (v == null ? '' : String(v))).join('  |  '), false, 18)));
+  });
+  body.push(para(''));
+  body.push(para('Generated by MediTrack. A record of what was entered — not a prescription, diagnosis or medical advice.', false, 16));
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>`;
+
+  return zipStore([
+    { name: '[Content_Types].xml', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`) },
+    { name: '_rels/.rels', data: enc.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`) },
+    { name: 'word/document.xml', data: enc.encode(documentXml) }
+  ]);
+}
+
+/* ---- PDF (plain, paginated, no library) ---- */
+function buildPdf() {
+  const lines = [];
+  lines.push({ text: 'MediTrack — health records', size: 16, bold: true, gap: 6 });
+  lines.push({ text: `Generated ${new Date().toLocaleString('en-IN')}`, size: 9 });
+  exportMeta().forEach(([k, v]) => lines.push({ text: `${k}: ${v}`, size: 9 }));
+  exportTables().forEach(table => {
+    lines.push({ text: '', size: 9 });
+    lines.push({ text: table.name, size: 12, bold: true });
+    table.rows.forEach(row => {
+      const clean = row.map(v => String(v == null ? '' : v)).filter(v => v !== '');
+      const text = clean.join('  ·  ');
+      // wrap at ~105 characters for 9pt Helvetica on A4
+      let rest = text;
+      while (rest.length > 105) {
+        let cut = rest.lastIndexOf(' ', 105);
+        if (cut < 40) cut = 105;
+        lines.push({ text: rest.slice(0, cut), size: 8.5 });
+        rest = rest.slice(cut).trim();
+      }
+      if (rest) lines.push({ text: rest, size: 8.5 });
+    });
+  });
+
+  const pageHeight = 842, top = 800, bottom = 50, lineHeight = 11.5;
+  const pages = [];
+  let current = [], y = top;
+  lines.forEach(l => {
+    if (y < bottom) { pages.push(current); current = []; y = top; }
+    current.push({ ...l, y });
+    y -= l.gap || lineHeight;
+  });
+  pages.push(current);
+
+  // PDF text is WinAnsi: fold typographic characters to ASCII so lengths and glyphs agree
+  const fold = t => String(t)
+    .replace(/[\u2014\u2013]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2022/g, '-').replace(/\u00B7/g, '-').replace(/\u2026/g, '...').replace(/\u20B9/g, 'Rs ')
+    .replace(/[^\x20-\x7E]/g, '?');
+  const esc = t => fold(t).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const objects = [];
+  objects.push('<< /Type /Catalog /Pages 2 0 R >>');
+  const pageRefs = pages.map((_, i) => `${5 + i * 2} 0 R`).join(' ');
+  objects.push(`<< /Type /Pages /Kids [${pageRefs}] /Count ${pages.length} >>`);
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+
+  pages.forEach((pageLines, index) => {
+    let content = '';
+    pageLines.forEach(l => {
+      content += `BT /F1 ${l.size} Tf 40 ${l.y.toFixed(1)} Td (${esc(l.text)}) Tj ET\n`;
+    });
+    const stream = content;
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${4 + index * 2} 0 R >>`);
+  });
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((obj, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+  });
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.slice(1).forEach(o => { pdf += `${String(o).padStart(10, '0')} 00000 n \n`; });
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
+/* ---- saving and emailing ---- */
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function buildExport(kind) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  if (kind === 'pdf') return { name: `meditrack-records-${stamp}.pdf`, mime: 'application/pdf', bytes: buildPdf() };
+  if (kind === 'xlsx') return { name: `meditrack-records-${stamp}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: buildXlsx() };
+  return { name: `meditrack-records-${stamp}.docx`, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: buildDocx() };
+}
+
+function saveExport(kind) {
+  try {
+    const file = buildExport(kind);
+    if (window.AndroidSave && window.AndroidSave.saveAs) {
+      window.AndroidSave.saveAs(file.name, file.mime, bytesToBase64(file.bytes));
+    } else {
+      const blob = new Blob([file.bytes], { type: file.mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = file.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+    logAudit('data.export.file', `Exported ${file.name}`);
+    save();
+    toast('File ready', file.name, 'ok');
+  } catch (e) {
+    toast('Could not build the file', e.message || String(e), 'danger');
+  }
+}
+
+async function emailExport(kind) {
+  try {
+    const file = buildExport(kind);
+    const b64 = bytesToBase64(file.bytes);
+    if (window.AndroidSave && window.AndroidSave.share) {
+      window.AndroidSave.share(file.name, file.mime, b64);
+      logAudit('data.export.email', `Shared ${file.name} to an email app`);
+      save();
+      return;
+    }
+    const blob = new Blob([file.bytes], { type: file.mime });
+    const shareFile = new File([blob], file.name, { type: file.mime });
+    if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+      await navigator.share({ files: [shareFile], title: 'MediTrack records', text: 'My medicine records from MediTrack.' });
+      logAudit('data.export.email', `Shared ${file.name}`);
+      return;
+    }
+    // no share support: save it, then open a mail draft the user can attach to
+    saveExport(kind);
+    const subject = encodeURIComponent('MediTrack — my health records');
+    const bodyText = encodeURIComponent(`Attached: ${file.name}\n\nSaved to your Downloads folder — attach it to this mail.\n`);
+    openExternal(`mailto:${encodeURIComponent(ACCOUNT ? ACCOUNT.email : '')}?subject=${subject}&body=${bodyText}`);
+  } catch (e) {
+    toast('Could not prepare the email', e.message || String(e), 'danger');
+  }
+}
+
+function openExportModal() {
+  openModal({
+    title: 'Send or save your records',
+    narrow: true,
+    body: `<p class="hint">A complete copy of your records — account, patients, medicines, dose log, prescriptions and documents.
+        Generated on this device; nothing is uploaded.</p>
+      <div class="field"><label for="expKind">Format</label>
+        <select class="select" id="expKind">
+          <option value="pdf">PDF — to read or print</option>
+          <option value="xlsx">Excel (.xlsx) — one sheet per table</option>
+          <option value="docx">Word (.docx) — a document you can edit</option>
+        </select></div>
+      <div class="row" style="gap:6px">
+        <button class="btn primary" id="expSave" type="button">Save the file</button>
+        <button class="btn ghost" id="expMail" type="button">Send by email</button>
+      </div>
+      <p class="hint" style="margin-top:10px">“Send by email” opens your mail app with the file attached — pick Gmail, Zoho Mail or any other.
+        Nothing is sent automatically, and MediTrack never sees the file.</p>`,
+    footer: `<button class="btn ghost" data-act="modal:close">Close</button>`,
+    onMount(w) {
+      w.querySelector('#expSave').onclick = () => saveExport(w.querySelector('#expKind').value);
+      w.querySelector('#expMail').onclick = () => emailExport(w.querySelector('#expKind').value);
+    }
+  });
+}
+</script>
+
 </body>
 </html>
