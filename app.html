@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.5.1';
+const BUILD_STAMP = 'build 2026-12-18 · v1.6.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -627,7 +627,9 @@ const ROUTES = [
   'Nasal', 'Ocular (eye)', 'Otic (ear)',
   'Injection — intramuscular', 'Injection — intravenous', 'Injection — subcutaneous', 'Injection — intradermal', 'Infusion',
   'Rectal', 'Vaginal',
-  'Gingival (gum)', 'Dental', 'Iontophoresis'
+  'Gingival (gum)', 'Dental', 'Iontophoresis',
+  'Intra-articular', 'Intraocular', 'Subconjunctival', 'Intrathecal', 'Epidural',
+  'Intraperitoneal', 'Intravesical', 'Intraosseous'
 ];
 
 /* A sensible route for each formulation; the user can still choose anything. */
@@ -1059,6 +1061,14 @@ async function checkRecoveryCode(code) {
   const hash = b64(await deriveBits(normalizeCode(code), unb64(ACCOUNT.recovery.salt)));
   return hash === ACCOUNT.recovery.hash;
 }
+function openExternal(url) {
+  if (!url) return;
+  if (window.AndroidSave && typeof window.AndroidSave.openUrl === 'function') {
+    try { window.AndroidSave.openUrl(url); return; } catch (e) { /* fall through */ }
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
 async function copyText(text) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
@@ -1908,7 +1918,38 @@ const MED_INDEX = [
   ['Liv.52','Herbal liver formulation','','Tablet','ayurveda'],
   ['Cystone','Herbal urinary formulation','','Tablet','ayurveda'],
   ['Septilin','Herbal immunity formulation','','Tablet','ayurveda'],
-  ['Rumalaya','Herbal joint formulation','','Tablet','ayurveda']
+  ['Rumalaya','Herbal joint formulation','','Tablet','ayurveda'],
+  ['Abhayarishtha','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Ashokarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Amritarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Arjunarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Balarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Draksharishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Kutajarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Mustakarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Saptarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Vidangarishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Ashwagandharishta','Herbal arishta formulation','','Arishta','ayurveda'],
+  ['Kanakasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Kumaryasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Chandanasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Punarnavasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Vasakasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Sarivadyasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Usheerasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Lodhrasava','Herbal asava formulation','','Asava','ayurveda'],
+  ['Triphala Guggulu','Herbal guggulu formulation','','Tablet','ayurveda'],
+  ['Yogaraja Guggulu','Herbal guggulu formulation','','Tablet','ayurveda'],
+  ['Kanchanar Guggulu','Herbal guggulu formulation','','Tablet','ayurveda'],
+  ['Simhanada Guggulu','Herbal guggulu formulation','','Tablet','ayurveda'],
+  ['Mahamanjishthadi Kwath','Herbal kwath formulation','','Kwath','ayurveda'],
+  ['Brahmi Vati','Herbal vati formulation','','Vati','ayurveda'],
+  ['Sutshekhar Ras','Herbal ras formulation','','Tablet','ayurveda'],
+  ['Hingvastak Churna','Herbal churna formulation','','Churna','ayurveda'],
+  ['Avipattikar Churna','Herbal churna formulation','','Churna','ayurveda'],
+  ['Sitopaladi Churna','Herbal churna formulation','','Churna','ayurveda'],
+  ['Talisadi Churna','Herbal churna formulation','','Churna','ayurveda'],
+  ['Godanti Bhasma','Herbal bhasma formulation','','Bhasma','ayurveda']
 ];
 const FORM_MAP = { tab:'Tablet', tablet:'Tablet', cap:'Capsule', capsule:'Capsule', syp:'Syrup', syrup:'Syrup', susp:'Syrup',
   inj:'Injection', injection:'Injection', oint:'Ointment', ointment:'Ointment', cream:'Cream', gel:'Gel', drops:'Drops',
@@ -2258,58 +2299,111 @@ function summariseRxRows(rows) {
   return { strengths: [...strengths].slice(0, 8), forms: [...forms].slice(0, 6), synonyms: [...new Set(names)].slice(0, 6) };
 }
 
+function mapFdaResult(r) {
+  const of = r.openfda || {};
+  return {
+    brand: (of.brand_name || []).join(', '),
+    generic: (of.generic_name || []).join(', '),
+    substance: (of.substance_name || []).join(', '),
+    manufacturer: (of.manufacturer_name || []).join(', '),
+    route: (of.route || []).join(', '),
+    indications: (r.indications_and_usage || [])[0] || '',
+    dosageText: (r.dosage_and_administration || [])[0] || '',
+    storage: (r.storage_and_handling || [])[0] || ''
+  };
+}
+
+async function lookupOpenFda(q, errors) {
+  const fields = ['openfda.generic_name', 'openfda.brand_name', 'openfda.substance_name'];
+  for (const field of fields) {
+    try {
+      const search = encodeURIComponent(`${field}:"${q}"`);
+      const res = await fetchJson(`${FDA_BASE}?search=${search}&limit=1`);
+      if (res && res.results && res.results[0]) return mapFdaResult(res.results[0]);
+    } catch (e) { /* try the next field */ }
+  }
+  errors.push('openFDA: no label for that name');
+  return null;
+}
+
+async function lookupWikipedia(q) {
+  const search = await fetchJson(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=4&format=json&origin=*`);
+  const hits = ((search && search.query && search.query.search) || []).map(h => h.title);
+  if (!hits.length) return null;
+  const wanted = normName(q);
+  const best = hits.find(t => normName(t).includes(wanted) || wanted.includes(normName(t))) || hits[0];
+  const summary = await fetchJson(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(best.replace(/ /g, '_'))}`);
+  if (!summary || !summary.extract) return null;
+  return {
+    title: summary.title,
+    extract: summary.extract,
+    url: (summary.content_urls && summary.content_urls.desktop && summary.content_urls.desktop.page) || `https://en.wikipedia.org/wiki/${encodeURIComponent(best)}`,
+    thumb: (summary.thumbnail && summary.thumbnail.source) || ''
+  };
+}
+
+async function lookupWikidata(q) {
+  const res = await fetchJson(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=en&uselang=en&limit=3&format=json&origin=*`);
+  const hit = ((res && res.search) || [])[0];
+  if (!hit) return null;
+  return { id: hit.id, label: hit.label || q, description: hit.description || '', url: hit.concepturi || `https://www.wikidata.org/wiki/${hit.id}` };
+}
+
 async function fetchMedicineDetails(name) {
   const q = String(name || '').trim();
   if (q.length < 3) throw new Error('Type at least three letters of the medicine name');
   const key = q.toLowerCase();
   if (DETAILS_CACHE.has(key)) return DETAILS_CACHE.get(key);
 
-  const out = { query: q, rx: null, fda: null, errors: [] };
+  const out = { query: q, rx: null, fda: null, wiki: null, wikidata: null, errors: [], tried: [] };
+  const tasks = [];
 
-  // 1. RxNorm (US National Library of Medicine): generic / brand / strength / form
-  try {
-    const drugs = await fetchJson(`${RX_BASE}/drugs.json?name=${encodeURIComponent(q)}`);
-    const rows = [];
-    ((drugs && drugs.drugGroup && drugs.drugGroup.conceptGroup) || []).forEach(g => {
-      (g.conceptProperties || []).forEach(p => rows.push({ name: p.name, synonym: p.synonym, tty: g.tty }));
-    });
-    if (rows.length) out.rx = { rows: rows.slice(0, 14), ...summariseRxRows(rows) };
-  } catch (e) {
-    out.errors.push('RxNorm: ' + ((e && e.message) || 'not reachable'));
-  }
+  // 1. RxNorm — generic / brand / strength / form (US NLM)
+  out.tried.push('RxNorm');
+  tasks.push((async () => {
+    try {
+      const drugs = await fetchJson(`${RX_BASE}/drugs.json?name=${encodeURIComponent(q)}`);
+      const rows = [];
+      ((drugs && drugs.drugGroup && drugs.drugGroup.conceptGroup) || []).forEach(g => {
+        (g.conceptProperties || []).forEach(p => rows.push({ name: p.name, synonym: p.synonym, tty: g.tty }));
+      });
+      if (rows.length) out.rx = { rows: rows.slice(0, 14), ...summariseRxRows(rows) };
+    } catch (e) { out.errors.push('RxNorm: ' + ((e && e.message) || 'not reachable')); }
+  })());
 
-  // 2. openFDA label: manufacturer and reference text (US products only)
-  try {
-    const search = encodeURIComponent(`openfda.generic_name:"${q}"`);
-    const fda = await fetchJson(`${FDA_BASE}?search=${search}&limit=1`);
-    const r = (fda && fda.results && fda.results[0]) || null;
-    if (r) {
-      const of = r.openfda || {};
-      out.fda = {
-        brand: (of.brand_name || []).join(', '),
-        generic: (of.generic_name || []).join(', '),
-        manufacturer: (of.manufacturer_name || []).join(', '),
-        indications: (r.indications_and_usage || [])[0] || '',
-        dosageText: (r.dosage_and_administration || [])[0] || '',
-        storage: (r.storage_and_handling || [])[0] || ''
-      };
-    }
-  } catch (e) {
-    out.errors.push('openFDA: ' + ((e && e.message) || 'not reachable'));
-  }
+  // 2. openFDA — label text (generic, brand or substance)
+  out.tried.push('openFDA');
+  tasks.push((async () => { out.fda = await lookupOpenFda(q, out.errors); })());
 
+  // 3. Wikipedia — works for many traditional and herbal preparations
+  out.tried.push('Wikipedia');
+  tasks.push((async () => {
+    try { out.wiki = await lookupWikipedia(q); }
+    catch (e) { out.errors.push('Wikipedia: ' + ((e && e.message) || 'not reachable')); }
+  })());
+
+  // 4. Wikidata — aliases and descriptions, good for regional names
+  out.tried.push('Wikidata');
+  tasks.push((async () => {
+    try { out.wikidata = await lookupWikidata(q); }
+    catch (e) { out.errors.push('Wikidata: ' + ((e && e.message) || 'not reachable')); }
+  })());
+
+  await Promise.allSettled(tasks);
+  out.errors = [...new Set(out.errors)];
   DETAILS_CACHE.set(key, out);
   return out;
 }
 
 function detailsHTML(d) {
   if (!d) return '';
-  const rx = d.rx, fda = d.fda;
-  const nothing = !rx && !fda;
+  const { rx, fda, wiki, wikidata } = d;
+  const nothing = !rx && !fda && !wiki && !wikidata;
   return `
-    ${nothing ? `<div class="banner warn">${icon('alert')}<div><b>No web entry found for “${esc(d.query)}”.</b>
-      The public databases cover generic (INN) names and US products well; Indian brand names are usually not listed.
-      Your own entry stays the source of truth.</div></div>` : ''}
+    ${nothing ? `<div class="banner warn">${icon('alert')}<div><b>No entry found for “${esc(d.query)}”.</b>
+      Tried ${esc(d.tried.join(', '))}. These databases are strongest on generic (INN) names and US products;
+      many Indian brand and Ayurvedic names are simply not in them. Search the web below, or keep your own entry.</div></div>` : ''}
+
     ${rx ? `<div style="margin-top:4px">
       <div class="label">Identity <span class="src online">RxNorm</span></div>
       <dl class="kv" style="margin-top:6px">
@@ -2320,12 +2414,15 @@ function detailsHTML(d) {
       <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">All ${rx.rows.length} matched entries</summary>
         <div class="ocr-text">${esc(rx.rows.map(r => r.name).join('\n'))}</div></details>
     </div>` : ''}
+
     ${fda ? `<div style="margin-top:12px">
       <div class="label">Product <span class="src online">openFDA</span></div>
       <dl class="kv" style="margin-top:6px">
         ${fda.brand ? `<dt>Brand</dt><dd>${esc(fda.brand)}</dd>` : ''}
         ${fda.generic ? `<dt>Generic</dt><dd>${esc(fda.generic)}</dd>` : ''}
+        ${fda.substance ? `<dt>Substance</dt><dd>${esc(fda.substance)}</dd>` : ''}
         ${fda.manufacturer ? `<dt>Manufacturer</dt><dd>${esc(fda.manufacturer)}</dd>` : ''}
+        ${fda.route ? `<dt>Route (label)</dt><dd>${esc(fda.route)}</dd>` : ''}
       </dl>
       ${fda.indications ? `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">What it is used for (US label)</summary>
         <div class="ocr-text">${esc(fda.indications.slice(0, 1200))}</div></details>` : ''}
@@ -2334,9 +2431,31 @@ function detailsHTML(d) {
       ${fda.storage ? `<details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Storage</summary>
         <div class="ocr-text">${esc(fda.storage.slice(0, 800))}</div></details>` : ''}
     </div>` : ''}
-    ${d.errors.length ? `<p class="hint" style="margin-top:10px">${d.errors.map(esc).join(' · ')}</p>` : ''}
-    <div class="banner" style="margin-top:12px">${icon('info')}<div><b>Reference, not a prescription.</b>
-      This comes from public databases (RxNorm and openFDA, US National Library of Medicine / US FDA) and may not match an Indian pack.
+
+    ${wiki ? `<div style="margin-top:12px">
+      <div class="label">Encyclopaedia <span class="src online">Wikipedia</span></div>
+      <div style="font-weight:650;font-size:.92rem;margin-top:4px">${esc(wiki.title)}</div>
+      <div class="ocr-text" style="max-height:160px">${esc(wiki.extract.slice(0, 900))}</div>
+      <button class="btn ghost xs" data-act="details:open" data-url="${esc(wiki.url)}" type="button">Read on Wikipedia</button>
+    </div>` : ''}
+
+    ${wikidata ? `<div style="margin-top:12px">
+      <div class="label">Identifier <span class="src online">Wikidata</span></div>
+      <dl class="kv" style="margin-top:6px">
+        <dt>Name</dt><dd>${esc(wikidata.label)}</dd>
+        ${wikidata.description ? `<dt>Description</dt><dd>${esc(wikidata.description)}</dd>` : ''}
+        <dt>ID</dt><dd>${esc(wikidata.id)}</dd>
+      </dl>
+      <button class="btn ghost xs" data-act="details:open" data-url="${esc(wikidata.url)}" type="button">Open on Wikidata</button>
+    </div>` : ''}
+
+    <div class="row" style="margin-top:12px;gap:6px">
+      <button class="btn ghost sm" data-act="details:search" data-q="${esc(d.query)}" type="button">Search the web for it</button>
+    </div>
+
+    ${d.errors.length ? `<p class="hint" style="margin-top:8px">${d.errors.map(esc).join(' · ')}</p>` : ''}
+    <div class="banner" style="margin-top:10px">${icon('info')}<div><b>Reference, not a prescription.</b>
+      These are public sources (RxNorm, openFDA, Wikipedia, Wikidata). They may not match an Indian pack.
       Only your own fields become the schedule: the dose, the times and the duration are never filled from the web.</div></div>`;
 }
 
@@ -4539,6 +4658,11 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'msearch:use': el => { const q = MSEARCH.q; const local = q ? searchLocal(q, 6) : []; const rows = [...MSEARCH.items, ...local.filter(l => !MSEARCH.items.some(o => normName(o.name) === normName(l.name)))]; const c = rows[Number(el.dataset.i)]; if (c) applyMedPick(c); },
   'msearch:typed': () => { const q = MSEARCH.q.trim(); if (q) applyMedPick({ name: q }); },
   'msearch:details': () => { const q = MSEARCH.q.trim(); if (q) openMedDetails(q); },
+  'details:open': el => openExternal(el.dataset.url),
+  'details:search': el => {
+    const q = el.dataset.q || '';
+    openExternal(`https://www.google.com/search?q=${encodeURIComponent(q + ' medicine')}`);
+  },
   'scan:details': () => {
     const picked = selectedWordsText() || (SCAN.cands[0] && SCAN.cands[0].name) || '';
     if (!picked) return toast('Nothing to look up', 'Pick a word or a name first.', 'warn');
