@@ -391,8 +391,10 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.8.1-preview';
-const PREVIEW = true;                  // preview build: own storage, no password, demo data
+const BUILD_STAMP = 'build 2026-12-18 · v1.8.2-preview';
+/* Designer credit — change the email here and it updates everywhere, including exports. */
+const AUTHOR = { name: 'Denny Sonkusale', email: 'dennysonkusale@gmail.com', label: 'Designed & built by' };
+const PREVIEW = true;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
 const SESSION_KEY = PREVIEW ? 'mtp_session' : 'mt_session';
@@ -1208,6 +1210,8 @@ function renderAuth(mode) {
                ${ACCOUNT?.recovery ? '' : '<br><span style="font-size:.78rem">A recovery code is created in Settings → Unlock &amp; sign-in while you are signed in.</span>'}
              </div>`}
         <p class="hint" style="margin-top:16px;font-size:.72rem;color:var(--muted)">MediTrack ${esc(BUILD_STAMP)} · runs entirely in this browser</p>
+        <p class="hint" style="margin-top:6px;font-size:.76rem">Designed &amp; built by <b>${esc(AUTHOR.name)}</b><br>
+          Questions or feedback? <a href="mailto:${esc(AUTHOR.email)}" data-act="app:contact">${esc(AUTHOR.email)}</a></p>
       </div>
     </div>
   </div>`;
@@ -1632,6 +1636,8 @@ function renderApp() {
         <div class="side-user"><span class="avatar" style="width:28px;height:28px;font-size:.7rem">${esc(initials(ACCOUNT?.name))}</span>
           <span style="min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis">${esc(ACCOUNT?.name || '')}</span><small>${esc(ROLES[actingRole()].label)}</small></span></div>
         <button class="btn ghost sm" data-act="auth:logout">${icon('logout', 15)} ${PREVIEW ? 'Reset demo' : 'Sign out'}</button>
+        <p class="hint" style="font-size:.7rem;line-height:1.4;margin:2px 0 0">Designed &amp; built by ${esc(AUTHOR.name)}<br>
+          <a href="mailto:${esc(AUTHOR.email)}" data-act="app:contact">${esc(AUTHOR.email)}</a></p>
       </div>
     </aside>
     <div class="mainwrap">
@@ -4305,6 +4311,9 @@ VIEWS.settings = () => {
 
       <section class="card pad">
         <div class="flex-between"><b style="font-size:.86rem">About MediTrack</b><span class="chip outline">${esc(BUILD_STAMP)}</span></div>
+        <p class="hint" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+          Designed &amp; built by <b>${esc(AUTHOR.name)}</b>.<br>
+          Questions, bugs or suggestions: <a href="mailto:${esc(AUTHOR.email)}" data-act="app:contact">${esc(AUTHOR.email)}</a></p>
         <p class="hint" style="margin-top:6px">Local-first web application. ${esc(S.profiles.length)} patient profile(s), ${esc(S.medicines.length)} medicine records, ${esc(S.doses.length)} dose entries. Data version ${esc(S.version)}.</p>
         <button class="btn ghost sm mt" data-act="audit:show">View full audit log (${S.audit.length})</button>
       </section>
@@ -4779,6 +4788,10 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'msearch:typed': () => { const q = MSEARCH.q.trim(); if (q) applyMedPick({ name: q }); },
   'msearch:details': () => { const q = MSEARCH.q.trim(); if (q) openMedDetails(q); },
   'details:open': el => openExternal(el.dataset.url),
+  'app:contact': el => {
+    if (el && el.tagName === 'A' && el.getAttribute('href')) return;   // let the browser handle mailto
+    openExternal('mailto:' + AUTHOR.email);
+  },
   'details:search': el => {
     const q = el.dataset.q || '';
     openExternal(`https://www.google.com/search?q=${encodeURIComponent(q + ' medicine')}`);
@@ -5206,6 +5219,7 @@ function exportMeta() {
     ['User ID', ACCOUNT ? ACCOUNT.id : ''],
     ['Generated', new Date().toLocaleString('en-IN')],
     ['App', 'MediTrack ' + APP_VERSION],
+    [AUTHOR.label, AUTHOR.name + ' · ' + AUTHOR.email],
     ['Medicines', S.medicines.length], ['Dose records', S.doses.length],
     ['Prescriptions', S.prescriptions.length], ['Documents', S.documents.length]
   ];
