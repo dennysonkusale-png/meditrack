@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.0.9';
+const BUILD_STAMP = 'build 2026-12-18 · v1.1.0';
 const PREVIEW = false;                 // the preview build flips this to true
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -881,6 +881,8 @@ function renderAuth(mode) {
           <div class="field"><label for="aPass">Password</label><input class="input" id="aPass" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" required></div>
           ${isSignup ? `<div class="field"><label for="aPass2">Confirm password</label><input class="input" id="aPass2" type="password" autocomplete="new-password" required></div>` : ''}
           <div class="err" id="authErr" role="alert"></div>
+          ${isSignup ? '' : `<label class="row" style="gap:8px;font-size:.86rem;margin:0 0 10px;align-items:center">
+            <input type="checkbox" id="aKeep" checked> <span>Keep me signed in on this device for 30 days</span></label>`}
           <button class="btn primary block" type="submit" style="margin-top:4px">${isSignup ? 'Create account' : 'Unlock'}</button>
         </form>
         <p class="hint" style="margin-top:14px">${isSignup
@@ -916,7 +918,8 @@ function renderAuth(mode) {
         if (!ACCOUNT) return err.textContent = 'No account on this device yet.';
         const hash = await hashPassword(pass, ACCOUNT.salt);
         if (hash !== ACCOUNT.hash) { err.textContent = 'That password does not match.'; logAudit('auth.fail', 'Failed unlock attempt'); await DB.set('state', S); return; }
-        await startSession();
+        const keepBox = $('#aKeep');
+        await startSession(keepBox ? keepBox.checked : true);
       }
     } catch (ex) {
       console.error(ex);
@@ -925,16 +928,39 @@ function renderAuth(mode) {
   });
 }
 async function startSession() {
-  SESSION = { userId: ACCOUNT.id, at: Date.now() };
+  const keepDays = (arguments[0] === false) ? 1 : 30;      // "keep me signed in" defaults to on
+  SESSION = { userId: ACCOUNT.id, at: Date.now(), exp: Date.now() + keepDays * 86400000 };
   ACCOUNT.lastLogin = new Date().toISOString();
   ACCOUNT.logins = (ACCOUNT.logins || []).slice(0, 19).concat([{ at: ACCOUNT.lastLogin, agent: navigator.userAgent.slice(0, 90) }]);
   await DB.set('account', ACCOUNT);
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(SESSION));
+  // localStorage, not sessionStorage: the app is a native shell now, and a session that dies
+  // with the process made it look like the account had been wiped.
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(SESSION)); } catch (e) { /* private mode */ }
   logAudit('auth.login', 'Signed in');
   LOCKED = false;
   await saveNow();
   render();
 }
+/* ---- fingerprint / face unlock (Android shell) ---- */
+const HAS_BIOMETRIC = !!(window.AndroidBio && typeof window.AndroidBio.available === 'function' && window.AndroidBio.available());
+let BIO_CALLS = 0;
+const BIO_WAIT = new Map();
+window.__mtBio = function (id, ok, message) {
+  const entry = BIO_WAIT.get(id);
+  if (!entry) return;
+  BIO_WAIT.delete(id);
+  if (ok) entry.resolve(); else entry.reject(new Error(message || 'cancelled'));
+};
+function bioUnlock() {
+  return new Promise((resolve, reject) => {
+    if (!HAS_BIOMETRIC) return reject(new Error('no biometric hardware available'));
+    const id = ++BIO_CALLS;
+    BIO_WAIT.set(id, { resolve, reject });
+    setTimeout(() => { if (BIO_WAIT.has(id)) { BIO_WAIT.delete(id); reject(new Error('timed out')); } }, 60000);
+    try { window.AndroidBio.prompt(id); } catch (e) { BIO_WAIT.delete(id); reject(e); }
+  });
+}
+
 function lockApp() {
   if (!ACCOUNT) return;
   if (PREVIEW) { toast('Preview build', 'Auto-lock is disabled while previewing.'); return; }
@@ -950,8 +976,18 @@ function renderLock() {
       <form id="lockForm"><div class="field"><label for="lPass">Password</label><input class="input" id="lPass" type="password" autocomplete="current-password" required></div>
       <div class="err" id="lockErr" role="alert"></div>
       <button class="btn primary block" type="submit">Unlock</button></form>
+      ${HAS_BIOMETRIC && S.settings.bio !== false ? `<button class="btn ghost block" id="bioBtn" style="margin-top:8px">${icon('lock', 15)} Unlock with fingerprint or face</button>` : ''}
     </div></div>`;
   setTimeout(() => $('#lPass').focus(), 60);
+  const bioBtn = $('#bioBtn');
+  if (bioBtn) {
+    bioBtn.onclick = () => bioUnlock().then(() => {
+      LOCKED = false;
+      logAudit('auth.biometric', 'Vault unlocked with biometrics');
+      save();
+      render();
+    }).catch(err => { const el = $('#lockErr'); if (el) el.textContent = err.message === 'cancelled' ? 'Cancelled — enter your password.' : err.message; });
+  }
   $('#lockForm').addEventListener('submit', async e => {
     e.preventDefault();
     const hash = await hashPassword($('#lPass').value, ACCOUNT.salt);
@@ -962,6 +998,7 @@ function renderLock() {
 function signOut() {
   confirmDialog('Sign out?', 'Your data stays saved on this device. You will need your password to unlock again.', 'Sign out', () => {
     sessionStorage.removeItem(SESSION_KEY);
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
     SESSION = null; LOCKED = false;
     logAudit('auth.logout', 'Signed out');
     saveNow();
@@ -3314,6 +3351,8 @@ VIEWS.settings = () => {
             <dt>Data stored</dt><dd>This browser only (IndexedDB)</dd></dl>
           <div><b style="font-size:.9rem">Acting role</b><div class="hint" style="margin-bottom:6px">Preview the app as a shared collaborator. In production these permissions are enforced on the server.</div>
             <select class="select" data-act="set:actAs">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${actingRole() === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
+          ${HAS_BIOMETRIC ? `<div class="flex-between"><div><b style="font-size:.9rem">Unlock with fingerprint or face</b><div class="hint">Spare yourself the password on this phone.</div></div>
+            <button class="btn ghost sm" data-act="set:bio" aria-pressed="${st.bio !== false}">${st.bio !== false ? 'On' : 'Off'}</button></div>` : ''}
           <div class="flex-between"><div><b style="font-size:.9rem">Auto-lock</b><div class="hint">Lock after inactivity.</div></div>
             <select class="select" style="width:auto" data-act="set:autolock">${[5, 15, 30, 60, 0].map(n => `<option value="${n}" ${st.autoLockMin === n ? 'selected' : ''}>${n ? n + ' min' : 'Never'}</option>`).join('')}</select></div>
           <div class="row"><button class="btn ghost sm" data-act="auth:lock">Lock now</button><button class="btn ghost sm" data-act="auth:logout">Sign out</button></div>
@@ -3878,6 +3917,7 @@ const ACTIONS = {
   'set:contrast': () => { S.settings.contrast = S.settings.contrast === 'high' ? 'normal' : 'high'; save(); render(); },
   'set:lang': el => { S.settings.lang = el.dataset.v; save(); render(); },
   'set:sound': () => { S.settings.sound = !S.settings.sound; save(); render(); },
+  'set:bio': () => { S.settings.bio = S.settings.bio === false ? true : false; save(); render(); },
   'set:notif': async () => {
     if (!('Notification' in window)) return toast('Not supported', 'This browser has no notification API.', 'warn');
     const perm = await Notification.requestPermission();
@@ -3951,8 +3991,16 @@ setInterval(() => { if (SESSION && !LOCKED && S.ui.view === 'schedule') { sweepM
     if (stored) {
       S = { ...defaultState(), ...stored, settings: { ...defaultState().settings, ...(stored.settings || {}) }, ui: { ...defaultState().ui, ...(stored.ui || {}) } };
     }
-    const sess = sessionStorage.getItem(SESSION_KEY);
-    if (sess) { try { SESSION = JSON.parse(sess); } catch (e) { SESSION = null; } }
+    let sess = null;
+    try { sess = localStorage.getItem(SESSION_KEY); } catch (e) { /* ignore */ }
+    if (!sess) { try { sess = sessionStorage.getItem(SESSION_KEY); } catch (e) { /* older builds */ } }
+    if (sess) {
+      try {
+        const parsed = JSON.parse(sess);
+        const alive = parsed && parsed.userId === (ACCOUNT && ACCOUNT.id) && (!parsed.exp || parsed.exp > Date.now());
+        SESSION = alive ? parsed : null;
+      } catch (e) { SESSION = null; }
+    }
     applyTheme();
     if (ACCOUNT && !S.profiles.length) {
       S.profiles.push({ id: uid('p'), name: ACCOUNT.name, relation: 'Self', dob: '', sex: '', bloodGroup: '', allergies: [], conditions: [], ownerId: ACCOUNT.id, createdAt: new Date().toISOString() });
