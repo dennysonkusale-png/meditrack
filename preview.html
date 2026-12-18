@@ -381,7 +381,7 @@ legend{font-size:.78rem;font-weight:700;color:var(--text-2);padding:0 6px;text-t
    Local-first single-file app. All data stays in this browser.
    ============================================================ */
 const APP_VERSION = '1.0.0';
-const BUILD_STAMP = 'build 2026-12-18 · v1.2.0-preview';
+const BUILD_STAMP = 'build 2026-12-18 · v1.3.1-preview';
 const PREVIEW = true;                  // preview build: own storage, no password, demo data
 const DB_NAME = PREVIEW ? 'meditrack-preview' : 'meditrack';
 const KEY_PREFIX = PREVIEW ? 'mtp_' : 'mt_';
@@ -1986,6 +1986,157 @@ function rebuildLines(words, fallback) {
     .trim();
 }
 
+/* ================= medicine details from public drug sources ================= */
+/* Identity only: generic name, brand names, strengths, dose forms, manufacturer.
+   Reference text (indications, storage) is shown read-only with its source.
+   Nothing here can fill a dose, a time or a duration — those stay yours. */
+const DETAILS_CACHE = new Map();
+const FDA_BASE = 'https://api.fda.gov/drug/label.json';
+const RX_BASE = 'https://rxnav.nlm.nih.gov/REST';
+
+function fetchJson(url, ms = 9000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  return fetch(url, { signal: ctl.signal })
+    .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+    .finally(() => clearTimeout(timer));
+}
+
+const STRENGTH_RE = /\b(\d+(?:\.\d+)?)\s*(MG|MCG|ML|G|IU|%)\b/gi;
+const FORM_WORDS = /(TABLET|CAPSULE|SYRUP|SUSPENSION|SOLUTION|INJECTION|CREAM|OINTMENT|GEL|DROPS?|INHALER|AEROSOL|PATCH|SUPPOSITORY|POWDER|SACHET)/i;
+
+function summariseRxRows(rows) {
+  const strengths = new Set(), forms = new Set(), names = [];
+  rows.forEach(r => {
+    const label = r.name || '';
+    let m;
+    STRENGTH_RE.lastIndex = 0;
+    while ((m = STRENGTH_RE.exec(label))) strengths.add(`${m[1]} ${m[2].toLowerCase()}`);
+    const f = label.match(FORM_WORDS);
+    if (f) forms.add(FORM_MAP[f[1].toLowerCase()] || (f[1][0] + f[1].slice(1).toLowerCase()));
+    if (r.synonym) names.push(r.synonym);
+  });
+  return { strengths: [...strengths].slice(0, 8), forms: [...forms].slice(0, 6), synonyms: [...new Set(names)].slice(0, 6) };
+}
+
+async function fetchMedicineDetails(name) {
+  const q = String(name || '').trim();
+  if (q.length < 3) throw new Error('Type at least three letters of the medicine name');
+  const key = q.toLowerCase();
+  if (DETAILS_CACHE.has(key)) return DETAILS_CACHE.get(key);
+
+  const out = { query: q, rx: null, fda: null, errors: [] };
+
+  // 1. RxNorm (US National Library of Medicine): generic / brand / strength / form
+  try {
+    const drugs = await fetchJson(`${RX_BASE}/drugs.json?name=${encodeURIComponent(q)}`);
+    const rows = [];
+    ((drugs && drugs.drugGroup && drugs.drugGroup.conceptGroup) || []).forEach(g => {
+      (g.conceptProperties || []).forEach(p => rows.push({ name: p.name, synonym: p.synonym, tty: g.tty }));
+    });
+    if (rows.length) out.rx = { rows: rows.slice(0, 14), ...summariseRxRows(rows) };
+  } catch (e) {
+    out.errors.push('RxNorm: ' + ((e && e.message) || 'not reachable'));
+  }
+
+  // 2. openFDA label: manufacturer and reference text (US products only)
+  try {
+    const search = encodeURIComponent(`openfda.generic_name:"${q}"`);
+    const fda = await fetchJson(`${FDA_BASE}?search=${search}&limit=1`);
+    const r = (fda && fda.results && fda.results[0]) || null;
+    if (r) {
+      const of = r.openfda || {};
+      out.fda = {
+        brand: (of.brand_name || []).join(', '),
+        generic: (of.generic_name || []).join(', '),
+        manufacturer: (of.manufacturer_name || []).join(', '),
+        indications: (r.indications_and_usage || [])[0] || '',
+        dosageText: (r.dosage_and_administration || [])[0] || '',
+        storage: (r.storage_and_handling || [])[0] || ''
+      };
+    }
+  } catch (e) {
+    out.errors.push('openFDA: ' + ((e && e.message) || 'not reachable'));
+  }
+
+  DETAILS_CACHE.set(key, out);
+  return out;
+}
+
+function detailsHTML(d) {
+  if (!d) return '';
+  const rx = d.rx, fda = d.fda;
+  const nothing = !rx && !fda;
+  return `
+    ${nothing ? `<div class="banner warn">${icon('alert')}<div><b>No web entry found for “${esc(d.query)}”.</b>
+      The public databases cover generic (INN) names and US products well; Indian brand names are usually not listed.
+      Your own entry stays the source of truth.</div></div>` : ''}
+    ${rx ? `<div style="margin-top:4px">
+      <div class="label">Identity <span class="src online">RxNorm</span></div>
+      <dl class="kv" style="margin-top:6px">
+        ${rx.synonyms.length ? `<dt>Also known as</dt><dd>${esc(rx.synonyms.join(' · '))}</dd>` : ''}
+        ${rx.strengths.length ? `<dt>Strengths listed</dt><dd>${esc(rx.strengths.join(' · '))}</dd>` : ''}
+        ${rx.forms.length ? `<dt>Dose forms</dt><dd>${esc(rx.forms.join(' · '))}</dd>` : ''}
+      </dl>
+      <details style="margin-top:6px"><summary class="hint" style="cursor:pointer">All ${rx.rows.length} matched entries</summary>
+        <div class="ocr-text">${esc(rx.rows.map(r => r.name).join('\n'))}</div></details>
+    </div>` : ''}
+    ${fda ? `<div style="margin-top:12px">
+      <div class="label">Product <span class="src online">openFDA</span></div>
+      <dl class="kv" style="margin-top:6px">
+        ${fda.brand ? `<dt>Brand</dt><dd>${esc(fda.brand)}</dd>` : ''}
+        ${fda.generic ? `<dt>Generic</dt><dd>${esc(fda.generic)}</dd>` : ''}
+        ${fda.manufacturer ? `<dt>Manufacturer</dt><dd>${esc(fda.manufacturer)}</dd>` : ''}
+      </dl>
+      ${fda.indications ? `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">What it is used for (US label)</summary>
+        <div class="ocr-text">${esc(fda.indications.slice(0, 1200))}</div></details>` : ''}
+      ${fda.dosageText ? `<details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Dosage text from the US label — reference only</summary>
+        <div class="ocr-text">${esc(fda.dosageText.slice(0, 1200))}</div></details>` : ''}
+      ${fda.storage ? `<details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Storage</summary>
+        <div class="ocr-text">${esc(fda.storage.slice(0, 800))}</div></details>` : ''}
+    </div>` : ''}
+    ${d.errors.length ? `<p class="hint" style="margin-top:10px">${d.errors.map(esc).join(' · ')}</p>` : ''}
+    <div class="banner" style="margin-top:12px">${icon('info')}<div><b>Reference, not a prescription.</b>
+      This comes from public databases (RxNorm and openFDA, US National Library of Medicine / US FDA) and may not match an Indian pack.
+      Only your own fields become the schedule: the dose, the times and the duration are never filled from the web.</div></div>`;
+}
+
+async function openMedDetails(name) {
+  const q = String(name || '').trim();
+  if (q.length < 3) return toast('Name needed', 'Type at least three letters first.', 'warn');
+  openModal({
+    title: `Details for “${q}”`,
+    wide: true,
+    body: `<div id="detailsPane"><p class="hint"><span class="spin"></span> Looking up RxNorm and openFDA…</p></div>`,
+    footer: `<button class="btn ghost" data-act="modal:close" type="button">Close</button>
+             <button class="btn primary" id="detailsFill" type="button" disabled>Use the identity in the form</button>`,
+    onMount(w) {
+      const pane = w.querySelector('#detailsPane');
+      const fillBtn = w.querySelector('#detailsFill');
+      fetchMedicineDetails(q).then(d => {
+        pane.innerHTML = detailsHTML(d);
+        if (d.rx || d.fda) {
+          fillBtn.disabled = false;
+          fillBtn.onclick = () => {
+            const known = searchLocal(q, 1)[0];
+            const strength = (d.rx && d.rx.strengths.length === 1) ? d.rx.strengths[0] : '';
+            const form = (d.rx && d.rx.forms.length === 1) ? d.rx.forms[0] : (known ? known.form : '');
+            const generic = (d.fda && d.fda.generic) ? d.fda.generic : (known ? known.generic : '');
+            applyMedPick({ name: q, strength: strength || (known ? known.strength : ''), form, category: known ? known.category : 'allopathy' });
+            const f = $('#medForm');
+            if (f && generic) { const g = f.querySelector('#mf_generic'); if (g && !g.value) g.value = generic; }
+            const m = f && f.querySelector('#mf_manuf');
+            if (m && d.fda && d.fda.manufacturer && !m.value) m.value = d.fda.manufacturer;
+            toast('Identity filled', 'Dose, times and duration are still yours to enter.', 'ok');
+          };
+        }
+      }).catch(e => {
+        pane.innerHTML = `<div class="banner danger">${icon('alert')}<div>${esc(e.message || 'Lookup failed')}</div></div>`;
+      });
+    }
+  });
+}
+
 /* ---- read a medicine name out of OCR text ---- */
 /* Works on the whole photo, not line by line: it slides a 1-4 word window across every
    recognised word (including joined fragments like "GLYCO MET") so a name split across
@@ -2101,16 +2252,17 @@ function scanPaneHTML() {
       <button class="btn ghost xs" data-act="scan:reread" type="button">${icon('scan', 13)} Read again with stronger settings</button>
     </div>` : ''}
     ${s.words.length ? `<div style="margin-top:12px">
-      <div class="label" style="margin-bottom:6px">Words read from the photo — tap one or more, in any order</div>
+      <div class="label" style="margin-bottom:6px">1 · Pick the words that make the name — one or more, any order</div>
       <div class="row tight" style="gap:6px">${s.words.slice(0, 18).map((w, i) => {
         const on = s.selected.has(i);
         return `<button type="button" id="scanChip-${i}" class="chip ${on ? 'accent' : 'outline'}" aria-pressed="${on}"
           style="cursor:pointer;font-size:.78rem;padding:4px 10px" data-act="scan:word" data-i="${i}">${on ? '✓ ' : ''}${esc(w.text)}</button>`;
       }).join('')}</div>
       <div id="scanSel">${scanSelHTML()}</div>
+
     </div>` : ''}
     ${s.text ? `<div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2)">
-      <div class="label" style="margin-bottom:4px">Or use everything the reader saw</div>
+      <div class="label" style="margin-bottom:4px">2 · Or use everything the reader saw</div>
       <div class="ocr-text" style="max-height:110px;margin:0 0 8px">${esc(cleanWholeText(s.text).slice(0, 400) || s.text.slice(0, 400))}</div>
       <div class="row" style="gap:6px">
         <button class="btn sm" data-act="scan:alltext" type="button">Use all text as the name</button>
@@ -2123,6 +2275,14 @@ function scanPaneHTML() {
       ${s.cands.map((c, i) => candRow(c, 'scan:use', i)).join('')}
     </div>` : ''}
     ${s.text && s.stage === 'done' ? `<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Text read from the photo</summary><div class="ocr-text">${esc(s.text)}</div></details>` : ''}
+    ${s.stage === 'done' ? `<div style="margin-top:12px;padding:10px 12px;border:1px dashed var(--border-strong);border-radius:11px">
+      <div class="label" style="margin-bottom:6px">3 · Or skip the reading</div>
+      <div class="row" style="gap:6px">
+        <button class="btn ghost sm" data-act="scan:manual" type="button">Type it myself</button>
+        <button class="btn ghost sm" data-act="scan:details" type="button">Get details from the web</button>
+      </div>
+      <div class="hint" style="margin-top:6px">Details come from RxNorm and openFDA: generic name, strengths, forms, manufacturer — never a dose.</div>
+    </div>` : ''}
     <div class="banner" style="margin-top:12px">${icon('info')}<div><b>Names only.</b> Always check the printed pack and your prescription. MediTrack does not work out the dose, the strength or the composition for you.</div></div>`;
 }
 
@@ -2351,7 +2511,10 @@ function msearchHTML() {
       ${rows.map((c, i) => candRow(c, 'msearch:use', i)).join('')}
       ${q && !rows.length ? `<div class="hint">No match yet. Use the online lookup, or keep the name exactly as written and check it with your pharmacist.</div>` : ''}
     </div>
-    ${q ? `<button class="btn ghost block" data-act="msearch:typed" type="button" style="margin-top:12px">Use exactly “${esc(q)}”</button>` : ''}
+    ${q ? `<div class="row" style="margin-top:12px;gap:6px">
+      <button class="btn ghost" data-act="msearch:typed" type="button">Use exactly “${esc(q)}”</button>
+      <button class="btn ghost" data-act="msearch:details" type="button">Get details from the web</button>
+    </div>` : ''}
     <div class="banner" style="margin-top:12px">${icon('info')}<div><b>Suggestions, not verification.</b> Names come from the built-in list and RxNorm (US National Library of Medicine). Brand names differ by country and manufacturer — confirm on the pack.</div></div>`;
 }
 function renderMSearch() {
@@ -4069,6 +4232,12 @@ const ACTIONS = {
   'msearch:online': () => onlineLookup(),
   'msearch:use': el => { const q = MSEARCH.q; const local = q ? searchLocal(q, 6) : []; const rows = [...MSEARCH.items, ...local.filter(l => !MSEARCH.items.some(o => normName(o.name) === normName(l.name)))]; const c = rows[Number(el.dataset.i)]; if (c) applyMedPick(c); },
   'msearch:typed': () => { const q = MSEARCH.q.trim(); if (q) applyMedPick({ name: q }); },
+  'msearch:details': () => { const q = MSEARCH.q.trim(); if (q) openMedDetails(q); },
+  'scan:details': () => {
+    const picked = selectedWordsText() || (SCAN.cands[0] && SCAN.cands[0].name) || '';
+    if (!picked) return toast('Nothing to look up', 'Pick a word or a name first.', 'warn');
+    openMedDetails(picked);
+  },
   'med:pause': el => { const m = medById(el.dataset.id); m.status = 'paused'; logAudit('med.pause', `${m.name} paused`); addEvent('medicine', `Paused ${m.name}`, 'Reminders stop until resumed'); save(); render(); toast('Paused', 'Reminders for this medicine are on hold.', 'ok'); },
   'med:resume': el => { const m = medById(el.dataset.id); m.status = 'active'; logAudit('med.resume', `${m.name} resumed`); addEvent('medicine', `Resumed ${m.name}`, 'Reminders active again'); ensureDoses(todayStr()); save(); render(); toast('Resumed', '', 'ok'); },
   'med:discontinue': el => {
@@ -4304,20 +4473,16 @@ setInterval(() => { if (SESSION && !LOCKED && S.ui.view === 'schedule') { sweepM
     if (PREVIEW) {
       if (!ACCOUNT) {
         const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-        ACCOUNT = {
-          id: uid('u'), name: 'Demo Patient', email: 'preview@meditrack.local',
-          salt, hash: await hashPassword('preview-' + salt.slice(0, 8), salt),
+        ACCOUNT = { id: uid('u'), name: 'Demo Patient', email: 'preview@meditrack.local', salt,
+          hash: await hashPassword('preview-' + salt.slice(0, 8), salt),
           createdAt: new Date().toISOString(), lastLogin: new Date().toISOString(),
-          logins: [{ at: new Date().toISOString(), agent: 'Preview build (no password)' }]
-        };
+          logins: [{ at: new Date().toISOString(), agent: 'Preview build (no password)' }] };
         await DB.set('account', ACCOUNT);
       }
       SESSION = { userId: ACCOUNT.id, at: Date.now(), exp: Date.now() + 30 * 86400000 };
       try { localStorage.setItem(SESSION_KEY, JSON.stringify(SESSION)); } catch (e) { /* ignore */ }
       LOCKED = false;
-      if (!S.profiles.length) {
-        S.profiles.push({ id: uid('p'), name: 'Denny Sonkusale', relation: 'Self', dob: '1979-04-12', sex: 'Male', bloodGroup: 'B+', allergies: [], conditions: [], ownerId: ACCOUNT.id, createdAt: new Date().toISOString() });
-      }
+      if (!S.profiles.length) S.profiles.push({ id: uid('p'), name: 'Denny Sonkusale', relation: 'Self', dob: '1979-04-12', sex: 'Male', bloodGroup: 'B+', allergies: [], conditions: [], ownerId: ACCOUNT.id, createdAt: new Date().toISOString() });
       if (!S.activeProfileId) S.activeProfileId = S.profiles[0].id;
       if (!S.medicines.length) await applySampleData();
     }
