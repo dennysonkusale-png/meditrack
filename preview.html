@@ -1474,6 +1474,7 @@ function openRestoreFromPayload(payload) {
           };
           S = Object.assign(defaultState(), payload.state);
           S.settings = Object.assign(defaultState().settings, payload.state.settings || {});
+          S = withLocalKeys(S);
           await DB.set('account', ACCOUNT);
           await saveNow();
           logAudit('data.restore', `Backup restored (${records} medicines)`);
@@ -4466,8 +4467,28 @@ function downloadBlob(content, filename, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 const stampName = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+/* The reader keys are the user's own credentials, not health data. They never go
+   into a file that leaves the app, and a restore never overwrites the keys
+   already on this device. */
+function stateForExport() {
+  const copy = JSON.parse(JSON.stringify(S));
+  if (copy.settings && copy.settings.ocr) {
+    copy.settings.ocr.geminiKey = '';
+    copy.settings.ocr.ocrspaceKey = '';
+  }
+  return copy;
+}
+function withLocalKeys(next) {
+  const cur = (S && S.settings && S.settings.ocr) || {};
+  next.settings = next.settings || {};
+  next.settings.ocr = Object.assign({}, next.settings.ocr, {
+    geminiKey: cur.geminiKey || '',
+    ocrspaceKey: cur.ocrspaceKey || ''
+  });
+  return next;
+}
 function exportJSON() {
-  const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: S };
+  const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: stateForExport() };
   downloadBlob(JSON.stringify(data, null, 2), `meditrack-backup-${stampName()}.json`);
   S.settings.lastBackupAt = new Date().toISOString();
   logAudit('data.export', 'Full JSON backup exported'); save();
@@ -4476,7 +4497,7 @@ function exportJSON() {
 async function exportEncrypted() {
   const pass = await promptPassword('Encrypt backup', 'Choose a password for this backup file. You will need it to restore.');
   if (!pass) return;
-  const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), state: S };
+  const data = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), state: stateForExport() };
   const encStr = await encryptJSON(data, pass);
   downloadBlob(encStr, `meditrack-encrypted-${stampName()}.json`, 'application/json');
   S.settings.lastBackupAt = new Date().toISOString();
@@ -4535,7 +4556,7 @@ function importBackup() {
       }
       if (!data || !data.state || !Array.isArray(data.state.medicines)) throw new Error('This file is not a MediTrack backup.');
       confirmDialog('Replace current data?', `This backup contains ${data.state.profiles?.length || 0} profile(s) and ${data.state.medicines?.length || 0} medicine record(s). Your current data will be replaced — export a backup first if unsure.`, 'Replace data', async () => {
-        S = { ...defaultState(), ...data.state, settings: { ...defaultState().settings, ...(data.state.settings || {}) }, ui: { ...defaultState().ui } };
+        S = withLocalKeys({ ...defaultState(), ...data.state, settings: { ...defaultState().settings, ...(data.state.settings || {}) }, ui: { ...defaultState().ui } });
         if (!S.profiles.length) { S.profiles.push({ id: uid('p'), name: ACCOUNT.name, relation: 'Self', allergies: [], conditions: [], ownerId: ACCOUNT.id }); }
         S.activeProfileId = S.profiles[0].id;
         logAudit('data.import', `Backup imported (${file.name})`);
@@ -4977,7 +4998,7 @@ Keep this file safe. Anyone with this code can open the vault on this device.
   'data:dosescsv': () => exportDoseCSV(),
   'data:exportmenu': () => openExportModal(),
   'data:share': () => {
-    const payload = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: S };
+    const payload = { app: 'MediTrack', version: S.version, exportedAt: new Date().toISOString(), account: { name: ACCOUNT?.name, email: ACCOUNT?.email }, state: stateForExport() };
     const text = JSON.stringify(payload, null, 2);
     const b64 = btoa(unescape(encodeURIComponent(text)));
     if (window.AndroidSave && window.AndroidSave.share) {
