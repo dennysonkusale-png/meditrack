@@ -4235,6 +4235,8 @@ VIEWS.settings = () => {
                 .map(([k, v]) => `<option value="${k}" ${(st.ocr?.provider || 'builtin') === k ? 'selected' : ''}>${v}</option>`).join('')}
             </select>
             ${HAS_DEVICE_READER ? '<div class="hint">On-device recognition — free, offline, and the best option for medicine packs on this phone.</div>' : ''}
+            ${(st.ocr?.provider === 'gemini' || st.ocr?.provider === 'ocrspace') ? `
+            <div class="hint" style="margin-top:6px"><b>This reader is online.</b> The photo of the pack is uploaded to ${st.ocr?.provider === 'gemini' ? 'Google (Gemini API)' : 'OCR.space'} so it can be read; that provider's terms and retention apply to it. Nothing else in the app is uploaded, and the built-in and device readers keep the photo on this device.</div>` : ''}
           </div>
           ${(st.ocr?.provider === 'gemini') ? `
           <div class="field" style="margin:0"><label for="ocrGem">Gemini API key</label>
